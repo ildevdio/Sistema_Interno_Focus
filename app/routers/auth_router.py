@@ -17,15 +17,21 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.deps import get_current_user, get_current_user_opcional
 from app.core.security import decode_token
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.auth_schema import (
     AlterarSenhaRequest,
+    CadastroRequest,
+    EsqueciSenhaRequest,
     LoginRequest,
+    OnboardingRequest,
+    OperacaoTokenResponse,
     RefreshRequest,
     Token,
+    TokenSenhaRequest,
 )
 from app.schemas.common import Mensagem
 from app.schemas.usuario_schema import UsuarioCreate, UsuarioResponse
@@ -54,6 +60,16 @@ def registrar(
     Retorno: ``UsuarioResponse`` do usuário criado (HTTP 201).
     """
     return auth_service.registrar(db, dados, usuario_atual)
+
+
+@router.post("/cadastro", response_model=UsuarioResponse, status_code=status.HTTP_201_CREATED)
+def cadastro(dados: CadastroRequest, db: Session = Depends(get_db)):
+    """Cria uma conta ainda sem empresa.
+
+    Em seguida o usuário escolhe entre entrar em uma empresa por convite ou
+    criar o próprio workspace (rotas em ``/api/onboarding``).
+    """
+    return auth_service.cadastrar_usuario(db, dados)
 
 
 @router.post("/login", response_model=Token)
@@ -140,3 +156,42 @@ def alterar_senha(
     """
     usuario_service.alterar_senha(db, usuario, dados.senha_atual, dados.nova_senha)
     return Mensagem(mensagem="Senha alterada com sucesso")
+
+
+@router.post("/esqueci-senha", response_model=OperacaoTokenResponse)
+def esqueci_senha(dados: EsqueciSenhaRequest, db: Session = Depends(get_db)):
+    """Solicita o link de recuperação de senha.
+
+    A resposta é sempre a mesma, exista ou não o e-mail, para não revelar
+    quais contas existem. Fora de produção o link é devolvido no corpo
+    (quando o SMTP não está configurado) para facilitar o teste local.
+    """
+    enviado, link = auth_service.solicitar_reset(db, dados.email)
+    resposta = OperacaoTokenResponse(
+        mensagem="Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação.",
+        email_enviado=enviado,
+    )
+    if get_settings().environment != "production":
+        resposta.link = link
+    return resposta
+
+
+@router.post("/resetar-senha", response_model=Mensagem)
+def resetar_senha(dados: TokenSenhaRequest, db: Session = Depends(get_db)):
+    """Redefine a senha a partir do token recebido por e-mail."""
+    auth_service.resetar_senha(db, dados.token, dados.nova_senha)
+    return Mensagem(mensagem="Senha redefinida com sucesso. Faça login com a nova senha.")
+
+
+@router.post("/aceitar-convite", response_model=Mensagem)
+def aceitar_convite(dados: TokenSenhaRequest, db: Session = Depends(get_db)):
+    """Define a senha inicial do usuário convidado."""
+    auth_service.aceitar_convite(db, dados.token, dados.nova_senha)
+    return Mensagem(mensagem="Convite aceito. Faça login com a nova senha.")
+
+
+@router.post("/onboarding", response_model=UsuarioResponse, status_code=status.HTTP_201_CREATED)
+def onboarding(dados: OnboardingRequest, db: Session = Depends(get_db)):
+    """Cria um novo workspace (empresa) e seu primeiro administrador."""
+    _, usuario = auth_service.onboarding(db, dados)
+    return usuario

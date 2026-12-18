@@ -5,7 +5,9 @@ senha. São usados pelos endpoints de autenticação para validar as
 requisições e padronizar as respostas.
 """
 
-from pydantic import BaseModel, EmailStr, field_validator
+from typing import Optional
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 def validar_senha_forte(valor: str) -> str:
@@ -60,4 +62,80 @@ class AlterarSenhaRequest(BaseModel):
             raise ValueError("A nova senha deve ter ao menos 8 caracteres")
         if len(valor) > 128:
             raise ValueError("A nova senha deve ter no máximo 128 caracteres")
+        return validar_senha_forte(valor)
+
+
+class EsqueciSenhaRequest(BaseModel):
+    """E-mail informado na solicitação de recuperação de senha."""
+
+    email: EmailStr
+
+
+class TokenSenhaRequest(BaseModel):
+    """Token de uso único + nova senha (reset ou aceite de convite)."""
+
+    token: str = Field(min_length=10, max_length=200)
+    nova_senha: str
+
+    @field_validator("nova_senha")
+    @classmethod
+    def senha_forte(cls, valor: str) -> str:
+        """Exige entre 8 e 128 caracteres, com ao menos uma letra e um número."""
+        if len(valor) < 8:
+            raise ValueError("A nova senha deve ter ao menos 8 caracteres")
+        if len(valor) > 128:
+            raise ValueError("A nova senha deve ter no máximo 128 caracteres")
+        return validar_senha_forte(valor)
+
+
+class OnboardingRequest(BaseModel):
+    """Cadastro self-service de um novo workspace + primeiro administrador."""
+
+    empresa_nome: str = Field(min_length=2, max_length=150)
+    nome_completo: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    senha: str
+
+    @field_validator("senha")
+    @classmethod
+    def senha_forte(cls, valor: str) -> str:
+        """Aplica a mesma política de senha dos demais cadastros."""
+        if len(valor) < 8:
+            raise ValueError("A senha deve ter ao menos 8 caracteres")
+        if len(valor) > 128:
+            raise ValueError("A senha deve ter no máximo 128 caracteres")
+        return validar_senha_forte(valor)
+
+
+class OperacaoTokenResponse(BaseModel):
+    """Resposta de operações que geram link de convite/reset.
+
+    `link` só é preenchido fora de produção quando o SMTP não está
+    configurado, para permitir testar o fluxo localmente.
+    """
+
+    mensagem: str
+    email_enviado: bool = False
+    link: Optional[str] = None
+
+
+class CadastroRequest(BaseModel):
+    """Cadastro self-service de uma conta (sem empresa).
+
+    Depois do cadastro o usuário escolhe entre entrar por convite de uma
+    empresa ou criar o próprio workspace.
+    """
+
+    nome_completo: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    senha: str
+
+    @field_validator("senha")
+    @classmethod
+    def senha_forte(cls, valor: str) -> str:
+        """Aplica a mesma política de senha dos demais cadastros."""
+        if len(valor) < 8:
+            raise ValueError("A senha deve ter ao menos 8 caracteres")
+        if len(valor) > 128:
+            raise ValueError("A senha deve ter no máximo 128 caracteres")
         return validar_senha_forte(valor)

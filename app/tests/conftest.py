@@ -13,8 +13,14 @@ from pathlib import Path
 
 # Banco de teste isolado em um arquivo dentro do diretório temporário do SO.
 # A remoção prévia (missing_ok=True) garante que cada execução comece limpa.
+# Se o arquivo estiver preso por outro processo (ex.: um servidor local antigo),
+# cai para um nome único deste processo em vez de falhar na coleta.
 TEST_DB = Path(tempfile.gettempdir()) / "focus_backend_test.db"
-TEST_DB.unlink(missing_ok=True)
+try:
+    TEST_DB.unlink(missing_ok=True)
+except PermissionError:
+    TEST_DB = Path(tempfile.gettempdir()) / f"focus_backend_test_{os.getpid()}.db"
+    TEST_DB.unlink(missing_ok=True)
 
 # Variáveis de ambiente precisam ser definidas ANTES de importar app.database e
 # app.main, pois as configurações são lidas no momento do import dos módulos.
@@ -29,6 +35,10 @@ os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="focus_uploads_")
 os.environ["FIRST_ADMIN_EMAIL"] = ""
 os.environ["FIRST_ADMIN_PASSWORD"] = ""
 os.environ["CORS_ORIGINS"] = "http://localhost:5173"
+# Garante o provedor simulado nos testes, mesmo que o .env local tenha uma
+# chave real configurada (variáveis de ambiente têm prioridade sobre o .env).
+os.environ["IA_API_KEY"] = ""
+os.environ["IA_PROVEDOR_PADRAO"] = "simulado"
 
 import pytest
 from fastapi.testclient import TestClient

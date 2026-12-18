@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, Integer, String
 from sqlalchemy.orm import relationship
 
+from app.core.tenant import EmpresaTenantMixin
 from app.database import Base
 
 
-class Setor(Base):
+class Setor(EmpresaTenantMixin, Base):
     """Representa um setor/departamento ao qual usuários podem ser vinculados.
 
     Mantém o nome único do setor, uma descrição opcional, status e a data de

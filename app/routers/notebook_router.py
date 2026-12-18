@@ -14,7 +14,7 @@ Endpoints expostos (prefixo ``/api/notebooks``):
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import ensure_owner_or_admin, get_current_user
+from app.core.deps import ensure_owner_or_admin, get_current_user, require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.common import Mensagem, Page
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/notebooks", tags=["Notebooks"])
 def criar_notebook(
     dados: NotebookCreate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("notebooks")),
 ):
     """Cria um novo notebook associado ao usuário autenticado.
 
@@ -47,7 +47,7 @@ def listar_notebooks(
     grupo: str | None = None,
     autor_id: int | None = None,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("notebooks")),
 ):
     """Lista notebooks com paginação e filtros opcionais.
 
@@ -64,7 +64,7 @@ def listar_notebooks(
 def obter_notebook(
     notebook_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("notebooks")),
 ):
     """Consulta um notebook pelo identificador.
 
@@ -82,7 +82,7 @@ def atualizar_notebook(
     notebook_id: int,
     dados: NotebookUpdate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("notebooks")),
 ):
     """Atualiza parcialmente um notebook.
 
@@ -104,7 +104,7 @@ def atualizar_notebook(
 def deletar_notebook(
     notebook_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("notebooks")),
 ):
     """Exclui um notebook.
 

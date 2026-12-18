@@ -15,7 +15,7 @@ Endpoints expostos (prefixo ``/api/notificacoes``):
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, require_perfis
+from app.core.deps import get_current_user, require_modulo, require_perfis
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.common import Mensagem, Page
@@ -30,13 +30,18 @@ router = APIRouter(prefix="/api/notificacoes", tags=["Notificações"])
 def criar_notificacao(
     dados: NotificacaoCreate,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    ator: Usuario = Depends(require_perfis("ADMIN")),
 ):
     """Cria uma notificação para destinatário(s) definidos no payload.
 
     Autenticação/permissão: exige perfil ADMIN.
     Retorno: ``NotificacaoResponse`` criada (HTTP 201).
     """
+    if (ator.tipo_acesso or "FOCUS") != "FOCUS":
+        # Admin de cliente só notifica usuários da própria empresa.
+        destino = db.get(Usuario, dados.usuario_id)
+        if not destino or destino.empresa_id != ator.empresa_id:
+            raise HTTPException(status_code=404, detail="Usuário não encontrado")
     return notificacao_service.criar_notificacao(db, dados)
 
 
@@ -46,7 +51,7 @@ def listar_minhas_notificacoes(
     limit: int = Query(100, ge=1, le=500),
     lida: bool | None = None,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("home")),
 ):
     """Lista as notificações do usuário autenticado.
 
@@ -65,7 +70,7 @@ def listar_minhas_notificacoes(
 @router.get("/contador")
 def contador_notificacoes(
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("home")),
 ):
     return {"nao_lidas": notificacao_service.contar_nao_lidas(db, usuario.id)}
 
@@ -73,7 +78,7 @@ def contador_notificacoes(
 @router.patch("/ler-todas", response_model=Mensagem)
 def marcar_todas_como_lidas(
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("home")),
 ):
     """Marca todas as notificações do usuário autenticado como lidas.
 
@@ -89,7 +94,7 @@ def marcar_todas_como_lidas(
 def obter_notificacao(
     notificacao_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("home")),
 ):
     """Consulta uma notificação do próprio usuário.
 
@@ -109,7 +114,7 @@ def obter_notificacao(
 def marcar_como_lida(
     notificacao_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("home")),
 ):
     """Marca uma notificação específica como lida.
 
@@ -127,7 +132,7 @@ def marcar_como_lida(
 def deletar_notificacao(
     notificacao_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("home")),
 ):
     """Exclui uma notificação do próprio usuário.
 

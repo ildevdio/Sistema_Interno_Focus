@@ -17,7 +17,7 @@ export interface StoredTheme {
 export const THEME_STORAGE_KEY = 'focus-theme'
 
 export const THEMES: ThemeOption[] = [
-  { id: 'violet', label: 'Violeta', brand: '#5e22d4', brandDeep: '#4715a8', onAccent: '#ffffff' },
+  { id: 'violet', label: 'Violeta', brand: '#5500b2', brandDeep: '#3d0080', onAccent: '#ffffff' },
   { id: 'blue', label: 'Azul', brand: '#1d4ed8', brandDeep: '#1e3a8a', onAccent: '#ffffff' },
   { id: 'green', label: 'Verde', brand: '#18b274', brandDeep: '#139a63', onAccent: '#111111' },
   { id: 'amber', label: 'Âmbar', brand: '#f2a900', brandDeep: '#c78800', onAccent: '#111111' },

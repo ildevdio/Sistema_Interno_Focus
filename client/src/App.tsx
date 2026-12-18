@@ -56,7 +56,7 @@ function App() {
       <>
         <GlowCursor />
         <div className="app-loading">
-          <BrandMark size={30} />
+          <BrandMark size={72} />
           <span className="app-loading-rule" aria-hidden="true" />
           <span className="app-loading-label">Carregando sessão</span>
           <span className="spinner" />

@@ -16,7 +16,7 @@ Endpoints expostos (prefixo ``/api/backlog``):
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import ensure_owner_or_admin, get_current_user
+from app.core.deps import ensure_owner_or_admin, get_current_user, require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.backlog_schema import (
@@ -36,7 +36,7 @@ router = APIRouter(prefix="/api/backlog", tags=["Backlog"])
 def criar_item_backlog(
     item: BacklogCreate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("backlogs")),
 ):
     """Cria um novo item de backlog para o usuário autenticado.
 
@@ -57,13 +57,17 @@ def listar_itens_backlog(
     prioridade: str | None = None,
     setor_id: int | None = None,
     autor_id: int | None = None,
+    sessao_id: int | None = None,
+    sem_sessao: bool = False,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("backlogs")),
 ):
     """Lista itens de backlog com paginação e filtros opcionais.
 
     ``skip``/``limit`` controlam a paginação (máximo de 500 por página).
     O filtro de status é exposto como query ``status`` via ``alias``.
+    ``sessao_id`` restringe à sessão kanban informada e ``sem_sessao`` aos
+    itens da aba "Geral".
 
     Autenticação: obrigatória.
     Retorno: ``Page[BacklogResponse]`` com total e itens da página.
@@ -78,6 +82,8 @@ def listar_itens_backlog(
         prioridade=prioridade,
         setor_id=setor_id,
         autor_id=autor_id,
+        sessao_id=sessao_id,
+        sem_sessao=sem_sessao,
     )
 
 
@@ -85,7 +91,7 @@ def listar_itens_backlog(
 def obter_item_backlog(
     item_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("backlogs")),
 ):
     """Consulta um item de backlog pelo identificador.
 
@@ -103,7 +109,7 @@ def atualizar_item_backlog(
     item_id: int,
     dados: BacklogUpdate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("backlogs")),
 ):
     """Atualiza parcialmente um item de backlog.
 
@@ -125,7 +131,7 @@ def alterar_status_backlog(
     item_id: int,
     dados: BacklogStatusUpdate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("backlogs")),
 ):
     """Altera somente o status de um item de backlog.
 
@@ -143,7 +149,7 @@ def alterar_status_backlog(
 def deletar_item_backlog(
     item_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("backlogs")),
 ):
     """Exclui um item de backlog.
 

@@ -10,7 +10,7 @@ Endpoints expostos (prefixo ``/api/busca``):
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.busca_schema import RespostaBusca
@@ -25,7 +25,7 @@ def buscar(
     q: str = Query(..., min_length=2, max_length=100),
     limite: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("home")),
 ):
     """Realiza a busca global pelo termo informado.
 

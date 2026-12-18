@@ -19,7 +19,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import require_perfis
+from app.core.deps import require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.common import Mensagem, Page
@@ -40,7 +40,7 @@ router = APIRouter(prefix="/api/mensalidades", tags=["Agenda - Mensalidades dos 
 def criar_mensalidade(
     mensalidade: MensalidadeClienteCreate,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    _: Usuario = Depends(require_modulo("mensalidades")),
 ):
     """Cria uma nova mensalidade de cliente.
 
@@ -59,7 +59,7 @@ def listar_mensalidades(
     vencimento_inicio: datetime | None = None,
     vencimento_fim: datetime | None = None,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    _: Usuario = Depends(require_modulo("mensalidades")),
 ):
     """Lista mensalidades com paginação e filtros.
 
@@ -86,7 +86,7 @@ def listar_mensalidades(
 @router.get("/resumo", response_model=MensalidadeResumo)
 def obter_resumo(
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    _: Usuario = Depends(require_modulo("mensalidades")),
 ):
     """Retorna o resumo financeiro agregado das mensalidades.
 
@@ -100,7 +100,7 @@ def obter_resumo(
 def obter_mensalidade(
     mensalidade_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    _: Usuario = Depends(require_modulo("mensalidades")),
 ):
     """Consulta uma mensalidade pelo identificador.
 
@@ -120,7 +120,7 @@ def atualizar_mensalidade(
     mensalidade_id: int,
     dados: MensalidadeClienteUpdate,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    _: Usuario = Depends(require_modulo("mensalidades")),
 ):
     """Atualiza parcialmente uma mensalidade.
 
@@ -143,7 +143,7 @@ def pagar_mensalidade(
     mensalidade_id: int,
     dados: MensalidadePagarRequest,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    _: Usuario = Depends(require_modulo("mensalidades")),
 ):
     """Registra o pagamento de uma mensalidade.
 
@@ -165,7 +165,7 @@ def pagar_mensalidade(
 def deletar_mensalidade(
     mensalidade_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_perfis("ADMIN")),
+    _: Usuario = Depends(require_modulo("mensalidades")),
 ):
     """Exclui uma mensalidade.
 

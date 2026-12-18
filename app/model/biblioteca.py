@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 
+from app.core.tenant import EmpresaTenantMixin
 from app.database import Base
 
 
-class Arquivo(Base):
+class Arquivo(EmpresaTenantMixin, Base):
     """Metadados de um arquivo enviado e seus vínculos de organização."""
 
     __tablename__ = "arquivos"
@@ -35,7 +36,7 @@ class Arquivo(Base):
     pasta = relationship("Pasta", back_populates="arquivos")
 
 
-class Link(Base):
+class Link(EmpresaTenantMixin, Base):
     """Link útil cadastrado por um usuário, com categoria opcional."""
 
     __tablename__ = "links"

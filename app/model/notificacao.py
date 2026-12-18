@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 
+from app.core.tenant import EmpresaTenantMixin
 from app.database import Base
 
 
-class Notificacao(Base):
+class Notificacao(EmpresaTenantMixin, Base):
     """Representa uma notificação individual enviada a um usuário.
 
     A notificação possui um tipo (ex.: "INFO"), um estado de leitura e pode

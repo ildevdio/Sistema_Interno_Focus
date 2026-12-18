@@ -23,12 +23,17 @@ from app.schemas.partial import PartialUpdate
 StatusChatbot = Literal["ACTIVE", "ONLINE", "IDLE", "OFFLINE"]
 # Papéis possíveis em uma mensagem de conversa.
 PapelMensagem = Literal["USER", "ASSISTANT"]
+# Provedores de IA aceitos na configuração do chatbot.
+ProvedorIA = Literal["simulado", "openai_compativel"]
+# Canais de conversa: produção (histórico real) ou playground (teste efêmero).
+CanalMensagem = Literal["PRODUCAO", "PLAYGROUND"]
 
-# Espelho do Literal acima para validações feitas na camada de serviço (por
+# Espelho dos Literals acima para validações feitas na camada de serviço (por
 # exemplo, quando o PATCH é chamado diretamente, sem passar pelo FastAPI).
 STATUS_CHATBOT_VALIDOS: frozenset[str] = frozenset(
     {"ACTIVE", "ONLINE", "IDLE", "OFFLINE"}
 )
+PROVEDORES_IA_VALIDOS: frozenset[str] = frozenset({"simulado", "openai_compativel"})
 
 # DECISÃO DE COMPATIBILIDADE: o dashboard (fora do escopo desta alteração)
 # conta como "ativos" apenas ACTIVE e ONLINE. Mantemos essa tupla pública para
@@ -68,6 +73,14 @@ class ChatbotCreate(BaseModel):
     status: StatusChatbot = "OFFLINE"
     # Modelo de IA utilizado; padrão "gpt-4o".
     modelo: str = Field(default="gpt-4o", max_length=80)
+    # Provedor: simulado (regras locais) ou openai_compativel (API real).
+    provedor: ProvedorIA = "simulado"
+    # Persona/doutrina enviada como mensagem de sistema.
+    system_prompt: Optional[str] = Field(default=None, max_length=8000)
+    # Parâmetros de geração.
+    temperatura: float = Field(default=0.7, ge=0, le=2)
+    top_p: float = Field(default=1.0, ge=0, le=1)
+    max_tokens: int = Field(default=512, ge=1, le=32000)
 
 
 class ChatbotResponse(BaseModel):
@@ -79,6 +92,11 @@ class ChatbotResponse(BaseModel):
     versao: str
     status: StatusChatbot
     modelo: str
+    provedor: ProvedorIA
+    system_prompt: Optional[str] = None
+    temperatura: float
+    top_p: float
+    max_tokens: int
     # Data/hora de criação do registro.
     data_criacao: datetime
     # Usuário que criou o chatbot.
@@ -93,9 +111,10 @@ class ChatbotResponse(BaseModel):
 class ChatbotUpdate(PartialUpdate):
     """Payload de atualização parcial de um chatbot."""
 
-    # Apenas a descrição é nullable no modelo; status/versão/modelo devem
-    # continuar com valores válidos, portanto não entram na lista.
-    campos_limpaveis = frozenset({"descricao"})
+    # Apenas descrição e system_prompt são nullable no modelo; status/versão/
+    # modelo/parâmetros devem continuar com valores válidos, então não entram
+    # na lista de campos limpáveis.
+    campos_limpaveis = frozenset({"descricao", "system_prompt"})
 
     nome: Optional[str] = Field(default=None, min_length=2, max_length=120)
     descricao: Optional[str] = Field(default=None, max_length=255)
@@ -104,6 +123,11 @@ class ChatbotUpdate(PartialUpdate):
     # apenas OFFLINE bloqueia o envio de mensagens.
     status: Optional[StatusChatbot] = None
     modelo: Optional[str] = Field(default=None, max_length=80)
+    provedor: Optional[ProvedorIA] = None
+    system_prompt: Optional[str] = Field(default=None, max_length=8000)
+    temperatura: Optional[float] = Field(default=None, ge=0, le=2)
+    top_p: Optional[float] = Field(default=None, ge=0, le=1)
+    max_tokens: Optional[int] = Field(default=None, ge=1, le=32000)
 
 
 class MensagemCreate(BaseModel):
@@ -125,10 +149,45 @@ class ChatMensagemResponse(BaseModel):
     # Papel da mensagem: usuário ou assistente.
     papel: PapelMensagem
     conteudo: str
+    # Canal da conversa (produção ou playground).
+    canal: CanalMensagem
+    # Avaliação humana (-1, 0, 1) ou None.
+    avaliacao: Optional[int] = None
+    # Métricas da geração, quando aplicáveis.
+    latencia_ms: Optional[int] = None
+    tokens_usados: Optional[int] = None
     # Data/hora de criação da mensagem.
     criado_em: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AvaliacaoMensagemUpdate(BaseModel):
+    """Payload para avaliar (ou limpar a avaliação de) uma resposta."""
+
+    # -1 = ruim, 0 = neutra, 1 = boa; None remove a avaliação.
+    avaliacao: Optional[Literal[-1, 0, 1]] = None
+
+
+class ChatbotVersaoResponse(BaseModel):
+    """Snapshot de configuração de um chatbot."""
+
+    id: int
+    chatbot_id: int
+    numero: int
+    config: dict
+    publicada: bool
+    criada_em: datetime
+    criada_por_id: Optional[int] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LimpezaResponse(BaseModel):
+    """Resultado da limpeza de uma conversa."""
+
+    mensagem: str
+    removidas: int
 
 
 class ChatResposta(BaseModel):

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError } from '../api/client'
-import type { Perfil, Setor, Usuario } from '../api/types'
+import type { Empresa, ModuloAcesso, Perfil, Setor, SolicitacaoEntrada, TipoAcesso, Usuario } from '../api/types'
+import { TODOS_MODULOS, labelTipoAcesso, modulosEfetivos, podeAcessarModulo } from '../access'
 import Modal from './Modal'
 import Skeleton from './Skeleton'
 import ConfirmModal from './ConfirmModal'
+import ConfiguracaoBacklog from './ConfiguracaoBacklog'
 import {
   IconCheck,
   IconChevronRight,
@@ -36,9 +38,12 @@ function formatarData(iso: string): string {
 }
 
 export default function Team({ usuario }: TeamProps) {
-  const [aba, setAba] = useState<'usuarios' | 'setores'>('usuarios')
+  const [aba, setAba] = useState<'usuarios' | 'setores' | 'solicitacoes' | 'configuracao'>('usuarios')
   const [usuarios, setUsuarios] = useState<Usuario[]>([])
   const [setores, setSetores] = useState<Setor[]>([])
+  const [empresas, setEmpresas] = useState<Empresa[]>([])
+  const [solicitacoes, setSolicitacoes] = useState<SolicitacaoEntrada[]>([])
+  const [carregandoSolicitacoes, setCarregandoSolicitacoes] = useState(false)
   const [totalUsuarios, setTotalUsuarios] = useState(0)
   const [totalSetores, setTotalSetores] = useState(0)
   const [carregando, setCarregando] = useState(true)
@@ -61,8 +66,13 @@ export default function Team({ usuario }: TeamProps) {
   const [senha, setSenha] = useState('')
   const [cargo, setCargo] = useState('')
   const [perfil, setPerfil] = useState<Perfil>('MEMBRO')
+  const [tipoAcesso, setTipoAcesso] = useState<TipoAcesso>('FOCUS')
+  const [modulos, setModulos] = useState<ModuloAcesso[]>(['home','files','calendar','backlogs','notebooks','chatbots'])
+  const [empresaId, setEmpresaId] = useState('')
   const [setorId, setSetorId] = useState('')
   const [ativo, setAtivo] = useState(true)
+  const [modoConvite, setModoConvite] = useState(false)
+  const [avisoUsuario, setAvisoUsuario] = useState<string | null>(null)
   const [salvandoUsuario, setSalvandoUsuario] = useState(false)
   const [erroUsuario, setErroUsuario] = useState<string | null>(null)
 
@@ -76,6 +86,36 @@ export default function Team({ usuario }: TeamProps) {
   const [erroSetor, setErroSetor] = useState<string | null>(null)
 
   const ehAdmin = usuario.perfil === 'ADMIN'
+  const ehFocusAdmin = ehAdmin && usuario.tipo_acesso === 'FOCUS'
+
+  const MODULOS_OPCOES: { id: ModuloAcesso; label: string; interno?: boolean }[] = [
+    { id: 'home', label: 'Início' },
+    { id: 'files', label: 'Arquivos' },
+    { id: 'calendar', label: 'Agenda' },
+    { id: 'empresas', label: 'Empresas', interno: true },
+    { id: 'assinatura', label: 'Assinatura' },
+    { id: 'mensalidades', label: 'Mensalidades', interno: true },
+    { id: 'backlogs', label: 'Backlog' },
+    { id: 'notebooks', label: 'Notebooks' },
+    { id: 'chatbots', label: 'Assistente IA' },
+    { id: 'team', label: 'Equipe' },
+    { id: 'audit', label: 'Auditoria', interno: true },
+  ]
+
+  function modulosPadrao(perfilNovo: Perfil, tipoNovo: TipoAcesso): ModuloAcesso[] {
+    if (perfilNovo === 'ADMIN' && tipoNovo === 'FOCUS') return [...TODOS_MODULOS]
+    if (perfilNovo === 'ADMIN') return ['home','files','calendar','assinatura','backlogs','notebooks','chatbots','team']
+    return ['home','files','calendar','backlogs','notebooks','chatbots']
+  }
+
+  function alternarModulo(mod: ModuloAcesso) {
+    setModulos((atual) => {
+      const tem = atual.includes(mod)
+      const next = tem ? atual.filter((m) => m !== mod) : [...atual, mod]
+      if (!next.includes('home')) next.unshift('home')
+      return next
+    })
+  }
 
   // Confirmação de exclusão de setor e desativação de usuário (substitui o window.confirm)
   const [setorExcluindo, setSetorExcluindo] = useState<Setor | null>(null)
@@ -98,9 +138,10 @@ export default function Team({ usuario }: TeamProps) {
       try {
         const skipUsuarios = (paginaUsuarios - 1) * LIMITE
         const skipSetores = (paginaSetores - 1) * LIMITE
-        const [pageUsuarios, pageSetores] = await Promise.all([
+        const [pageUsuarios, pageSetores, listaEmpresas] = await Promise.all([
           api.usuarios.list({ skip: skipUsuarios, limit: LIMITE }),
           api.setores.list({ skip: skipSetores, limit: LIMITE }),
+          ehFocusAdmin ? api.empresas.list({ limit: 500 }) : api.empresas.minha(),
         ])
 
         if (ativoEfeito) {
@@ -108,6 +149,7 @@ export default function Team({ usuario }: TeamProps) {
           setTotalUsuarios(pageUsuarios.total)
           setSetores(pageSetores.items)
           setTotalSetores(pageSetores.total)
+          setEmpresas('items' in listaEmpresas ? listaEmpresas.items : [listaEmpresas])
         }
       } catch (falha) {
         if (ativoEfeito) {
@@ -122,7 +164,45 @@ export default function Team({ usuario }: TeamProps) {
     return () => {
       ativoEfeito = false
     }
-  }, [ehAdmin, paginaUsuarios, paginaSetores, LIMITE, versao])
+  }, [ehAdmin, ehFocusAdmin, paginaUsuarios, paginaSetores, LIMITE, versao])
+
+  // Solicitações de entrada pendentes (visível apenas para administradores).
+  useEffect(() => {
+    if (aba !== 'solicitacoes' || !ehAdmin) return
+    let ativoEfeito = true
+    setCarregandoSolicitacoes(true)
+    api.solicitacoesEntrada
+      .list({ status: 'PENDENTE', limit: 100 })
+      .then((pagina) => {
+        if (ativoEfeito) setSolicitacoes(pagina.items)
+      })
+      .catch((falha) => {
+        if (ativoEfeito) {
+          setErro(mensagemDeErro(falha, 'Não foi possível carregar as solicitações.'))
+        }
+      })
+      .finally(() => {
+        if (ativoEfeito) setCarregandoSolicitacoes(false)
+      })
+    return () => {
+      ativoEfeito = false
+    }
+  }, [aba, ehAdmin, versao])
+
+  /** Aprova ou recusa uma solicitação de entrada. */
+  async function decidirSolicitacao(
+    item: SolicitacaoEntrada,
+    decisao: 'APROVADA' | 'RECUSADA',
+  ) {
+    try {
+      await api.solicitacoesEntrada.decidir(item.id, decisao)
+      setSolicitacoes((atual) => atual.filter((s) => s.id !== item.id))
+      // Recarrega a lista de usuários (aprovação vincula a pessoa à empresa).
+      setVersao((valor) => valor + 1)
+    } catch (falha) {
+      setErro(mensagemDeErro(falha, 'Não foi possível responder a solicitação.'))
+    }
+  }
 
   const termo = busca.toLowerCase()
 
@@ -150,7 +230,7 @@ export default function Team({ usuario }: TeamProps) {
     evento.preventDefault()
     setBusca(buscaInput.trim())
     if (aba === 'usuarios') setPaginaUsuarios(1)
-    else setPaginaSetores(1)
+    else if (aba === 'setores') setPaginaSetores(1)
   }
 
   /** Abre o modal de criação de usuário. */
@@ -161,8 +241,13 @@ export default function Team({ usuario }: TeamProps) {
     setSenha('')
     setCargo('')
     setPerfil('MEMBRO')
+    setTipoAcesso('FOCUS')
+    setModulos(modulosPadrao('MEMBRO', 'FOCUS'))
+    setEmpresaId(usuario.empresa_id ? String(usuario.empresa_id) : '')
     setSetorId('')
     setAtivo(true)
+    setModoConvite(false)
+    setAvisoUsuario(null)
     setErroUsuario(null)
     setModalUsuario(true)
   }
@@ -175,8 +260,13 @@ export default function Team({ usuario }: TeamProps) {
     setSenha('')
     setCargo(item.cargo ?? '')
     setPerfil(item.perfil)
+    setTipoAcesso(item.tipo_acesso ?? 'FOCUS')
+    setModulos(modulosEfetivos(item))
+    setEmpresaId(item.empresa_id ? String(item.empresa_id) : '')
     setSetorId(item.setor_id ? String(item.setor_id) : '')
     setAtivo(item.ativo)
+    setModoConvite(false)
+    setAvisoUsuario(null)
     setErroUsuario(null)
     setModalUsuario(true)
   }
@@ -192,18 +282,25 @@ export default function Team({ usuario }: TeamProps) {
       return
     }
 
-    if (!editandoUsuario) {
+    if (!editandoUsuario && !modoConvite) {
       if (senha.length < 8 || !/[a-zA-Z]/.test(senha) || !/\d/.test(senha)) {
         setErroUsuario('A senha deve ter ao menos 8 caracteres, com letras e números.')
         return
       }
     }
 
+    const modulosLimpos = tipoAcesso === 'CLIENTE'
+      ? modulos.filter((m) => m !== 'empresas' && m !== 'mensalidades' && m !== 'audit')
+      : modulos
+
     const dadosBase = {
       nome_completo: nomeLimpo,
       email: emailLimpo,
       cargo: cargo.trim() || null,
       perfil,
+      tipo_acesso: tipoAcesso,
+      modulos_permitidos: modulosLimpos,
+      ...(ehFocusAdmin ? { empresa_id: empresaId ? Number(empresaId) : null } : {}),
       setor_id: setorId ? Number(setorId) : null,
     }
 
@@ -213,11 +310,19 @@ export default function Team({ usuario }: TeamProps) {
     try {
       if (editandoUsuario) {
         await api.usuarios.update(editandoUsuario.id, { ...dadosBase, ativo })
+        setModalUsuario(false)
+      } else if (modoConvite) {
+        const resposta = await api.usuarios.convidar(dadosBase)
+        setAvisoUsuario(
+          resposta.link
+            ? `Convite criado. Link: ${resposta.link}`
+            : 'Convite enviado por e-mail.',
+        )
       } else {
         await api.usuarios.create({ ...dadosBase, senha })
+        setModalUsuario(false)
       }
 
-      setModalUsuario(false)
       setVersao((valor) => valor + 1)
     } catch (falha) {
       setErroUsuario(mensagemDeErro(falha, 'Não foi possível salvar o usuário.'))
@@ -335,6 +440,12 @@ export default function Team({ usuario }: TeamProps) {
     setSetorExcluindo(null)
   }
 
+  /** Retorna o nome da empresa a partir do id. */
+  function nomeDaEmpresa(id: number | null): string {
+    if (!id) return 'Sem empresa'
+    return empresas.find((empresa) => empresa.id === id)?.nome ?? `Empresa #${id}`
+  }
+
   return (
     <div className="page team-page">
       <div className="team-toolbar">
@@ -361,21 +472,47 @@ export default function Team({ usuario }: TeamProps) {
           >
             Setores
           </button>
+          {ehAdmin && (
+            <button
+              className={`tab${aba === 'solicitacoes' ? ' active' : ''}`}
+              onClick={() => {
+                setAba('solicitacoes')
+                setBusca('')
+                setBuscaInput('')
+              }}
+            >
+              Solicitações
+            </button>
+          )}
+          {podeAcessarModulo(usuario, 'backlogs') && (
+            <button
+              className={`tab${aba === 'configuracao' ? ' active' : ''}`}
+              onClick={() => {
+                setAba('configuracao')
+                setBusca('')
+                setBuscaInput('')
+              }}
+            >
+              Configuração
+            </button>
+          )}
         </div>
 
         <div className="nb-actions">
-          <form className="search-bar sm" onSubmit={submeterBusca}>
-            <IconSearch size={16} />
-            <input
-              type="search"
-              placeholder={aba === 'usuarios' ? 'Buscar usuários' : 'Buscar setores'}
-              value={buscaInput}
-              onChange={(evento) => setBuscaInput(evento.target.value)}
-              aria-label="Buscar na equipe"
-            />
-          </form>
+          {(aba === 'usuarios' || aba === 'setores') && (
+            <form className="search-bar sm" onSubmit={submeterBusca}>
+              <IconSearch size={16} />
+              <input
+                type="search"
+                placeholder={aba === 'usuarios' ? 'Buscar usuários' : 'Buscar setores'}
+                value={buscaInput}
+                onChange={(evento) => setBuscaInput(evento.target.value)}
+                aria-label="Buscar na equipe"
+              />
+            </form>
+          )}
 
-          {ehAdmin && (
+          {ehAdmin && (aba === 'usuarios' || aba === 'setores') && (
             <button
               className="btn-primary sm"
               onClick={aba === 'usuarios' ? abrirNovoUsuario : abrirNovoSetor}
@@ -405,8 +542,9 @@ export default function Team({ usuario }: TeamProps) {
                 <tr>
                   <th>Nome</th>
                   <th>E-mail</th>
+                  <th>Empresa</th>
                   <th>Setor</th>
-                  <th>Perfil</th>
+                  <th>Acesso</th>
                   <th>Status</th>
                   <th />
                 </tr>
@@ -417,6 +555,7 @@ export default function Team({ usuario }: TeamProps) {
                     <tr key={`esqueleto-usuario-${indice}`} aria-hidden="true">
                       <td><Skeleton largura="media" /></td>
                       <td><Skeleton largura="longa" /></td>
+                      <td><Skeleton largura="curta" /></td>
                       <td><Skeleton largura="curta" /></td>
                       <td><Skeleton largura="curta" /></td>
                       <td><Skeleton largura="curta" /></td>
@@ -432,10 +571,11 @@ export default function Team({ usuario }: TeamProps) {
                         {item.cargo && <span className="cell-sub">{item.cargo}</span>}
                       </td>
                       <td className="muted">{item.email}</td>
+                      <td>{nomeDaEmpresa(item.empresa_id)}</td>
                       <td>{nomeDoSetor(item.setor_id)}</td>
                       <td>
                         <span className="chip">
-                          {item.perfil === 'ADMIN' ? 'Administrador' : 'Membro'}
+                          {(item.perfil === 'ADMIN' ? 'Administrador' : 'Membro') + ' · ' + labelTipoAcesso(item.tipo_acesso)}
                         </span>
                       </td>
                       <td>
@@ -468,7 +608,7 @@ export default function Team({ usuario }: TeamProps) {
 
                 {!carregando && usuariosVisiveis.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="muted">
+                    <td colSpan={7} className="muted">
                       Nenhum usuário encontrado.
                     </td>
                   </tr>
@@ -511,7 +651,7 @@ export default function Team({ usuario }: TeamProps) {
             <span className="muted">Fonte: Sistema Focus</span>
           </div>
         </section>
-      ) : (
+      ) : aba === 'setores' ? (
         <section className="panel">
           <div className="panel-head">
             <h3>Setores</h3>
@@ -625,6 +765,94 @@ export default function Team({ usuario }: TeamProps) {
             <span className="muted">Fonte: Sistema Focus</span>
           </div>
         </section>
+      ) : aba === 'solicitacoes' ? (
+        <section className="panel">
+          <div className="panel-head">
+            <h3>Solicitações de entrada</h3>
+            <span className="muted">
+              <IconUsers size={14} /> {solicitacoes.length} pendente(s)
+            </span>
+          </div>
+
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Pessoa</th>
+                  <th>Mensagem</th>
+                  <th>Recebida em</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {carregandoSolicitacoes && (
+                  <tr>
+                    <td colSpan={4} className="muted">
+                      Carregando...
+                    </td>
+                  </tr>
+                )}
+
+                {!carregandoSolicitacoes &&
+                  solicitacoes.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <strong>{item.usuario_nome || `Usuário #${item.usuario_id}`}</strong>
+                        <span className="cell-sub">{item.usuario_email}</span>
+                      </td>
+                      <td className="muted">{item.mensagem || 'Sem mensagem'}</td>
+                      <td className="muted">
+                        {item.criado_em
+                          ? new Date(item.criado_em).toLocaleString('pt-BR')
+                          : '—'}
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          <button
+                            className="icon-btn sm"
+                            title="Aprovar entrada"
+                            onClick={() => void decidirSolicitacao(item, 'APROVADA')}
+                          >
+                            <IconCheck size={15} />
+                          </button>
+                          <button
+                            className="icon-btn sm danger"
+                            title="Recusar entrada"
+                            onClick={() => void decidirSolicitacao(item, 'RECUSADA')}
+                          >
+                            <IconX size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+
+                {!carregandoSolicitacoes && solicitacoes.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="muted">
+                      Nenhuma solicitação pendente.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="file-foot">
+            <span className="muted">
+              Aprovar vincula a pessoa à sua empresa.
+            </span>
+            <span className="muted">Fonte: Sistema Focus</span>
+          </div>
+        </section>
+      ) : (
+        <section className="panel">
+          <div className="panel-head">
+            <h3>Configuração das Sessões</h3>
+            <span className="muted">Tipos, etapas e campos do backlog</span>
+          </div>
+          <ConfiguracaoBacklog ehAdmin={ehAdmin} />
+        </section>
       )}
 
       {modalUsuario && (
@@ -654,7 +882,7 @@ export default function Team({ usuario }: TeamProps) {
               />
             </label>
 
-            {!editandoUsuario && (
+            {!editandoUsuario && !modoConvite && (
               <label className="field">
                 <span>Senha inicial</span>
                 <input
@@ -664,6 +892,24 @@ export default function Team({ usuario }: TeamProps) {
                   placeholder="Mínimo 8 caracteres, com letras e números"
                   maxLength={128}
                 />
+              </label>
+            )}
+
+            {!editandoUsuario && (
+              <label
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+              >
+                <input
+                  type="checkbox"
+                  checked={modoConvite}
+                  onChange={(evento) => {
+                    setModoConvite(evento.target.checked)
+                    setAvisoUsuario(null)
+                  }}
+                />
+                <span>
+                  Enviar convite por e-mail (o usuário define a senha pelo link)
+                </span>
               </label>
             )}
 
@@ -700,12 +946,58 @@ export default function Team({ usuario }: TeamProps) {
                 <span>Perfil</span>
                 <select
                   value={perfil}
-                  onChange={(evento) => setPerfil(evento.target.value as Perfil)}
+                  onChange={(evento) => {
+                    const p = evento.target.value as Perfil
+                    setPerfil(p)
+                    setModulos(modulosPadrao(p, tipoAcesso))
+                  }}
                 >
                   <option value="MEMBRO">Membro</option>
                   <option value="ADMIN">Administrador</option>
                 </select>
               </label>
+
+              <label className="field">
+                <span>Tipo de acesso</span>
+                <select
+                  value={tipoAcesso}
+                  onChange={(evento) => {
+                    const t = evento.target.value as TipoAcesso
+                    setTipoAcesso(t)
+                    setModulos((atual) => {
+                      const base = atual.length ? atual : modulosPadrao(perfil, t)
+                      return t === 'CLIENTE'
+                        ? base.filter(
+                            (m) => m !== 'empresas' && m !== 'mensalidades' && m !== 'audit',
+                          )
+                        : base
+                    })
+                  }}
+                >
+                  <option value="FOCUS">Interno Focus</option>
+                  <option value="CLIENTE">Cliente</option>
+                </select>
+              </label>
+            </div>
+
+            {ehFocusAdmin && (
+              <label className="field">
+                <span>Empresa</span>
+                <select
+                  value={empresaId}
+                  onChange={(evento) => setEmpresaId(evento.target.value)}
+                >
+                  <option value="">Empresa do administrador</option>
+                  {empresas.map((empresa) => (
+                    <option key={empresa.id} value={empresa.id}>
+                      {empresa.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <div className="form-row">
 
               {editandoUsuario && editandoUsuario.id !== usuario.id && (
                 <label className="field">
@@ -721,6 +1013,35 @@ export default function Team({ usuario }: TeamProps) {
               )}
             </div>
 
+            <div className="field">
+              <span>Módulos permitidos</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', paddingTop: 6 }}>
+                {MODULOS_OPCOES.filter(
+                  // Assinatura é módulo de cliente: não é oferecido ao time Focus.
+                  (m) => !(m.id === 'assinatura' && tipoAcesso === 'FOCUS'),
+                ).map((m) => {
+                  const bloqueadoInterno = tipoAcesso === 'CLIENTE' && m.interno
+                  return (
+                    <label key={m.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, opacity: bloqueadoInterno ? 0.5 : 1 }}>
+                      <input
+                        type="checkbox"
+                        checked={modulos.includes(m.id)}
+                        disabled={bloqueadoInterno || m.id === 'home'}
+                        onChange={() => alternarModulo(m.id)}
+                      />
+                      <span>{m.label}{m.interno ? ' (Focus)' : ''}</span>
+                    </label>
+                  )
+                })}
+              </div>
+              <small className="muted">Módulos internos (Mensalidades/Auditoria) ficam disponíveis apenas para acesso Interno Focus.</small>
+            </div>
+
+            {avisoUsuario && (
+              <div className="form-success" style={{ wordBreak: 'break-all' }}>
+                {avisoUsuario}
+              </div>
+            )}
             {erroUsuario && <div className="form-error">{erroUsuario}</div>}
 
             <div className="form-actions">
@@ -736,7 +1057,9 @@ export default function Team({ usuario }: TeamProps) {
                   ? 'Salvando...'
                   : editandoUsuario
                     ? 'Salvar alterações'
-                    : 'Criar usuário'}
+                    : modoConvite
+                      ? 'Enviar convite'
+                      : 'Criar usuário'}
               </button>
             </div>
           </form>

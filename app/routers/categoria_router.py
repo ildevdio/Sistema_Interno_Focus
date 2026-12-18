@@ -16,7 +16,7 @@ Endpoints de pastas (prefixo ``/api/pastas``):
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, require_perfis
+from app.core.deps import get_current_user, require_modulo, require_modulo, require_perfis
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.categoria_schema import (
@@ -55,7 +55,7 @@ def listar_categorias(
     limit: int = Query(100, ge=1, le=500),
     busca: str | None = None,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Lista categorias com paginação e busca opcional.
 
@@ -70,7 +70,7 @@ def listar_categorias(
 def obter_categoria(
     categoria_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Consulta uma categoria pelo identificador.
 
@@ -143,7 +143,7 @@ def listar_pastas(
     limit: int = Query(100, ge=1, le=500),
     busca: str | None = None,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Lista pastas com paginação e busca opcional.
 
@@ -158,7 +158,7 @@ def listar_pastas(
 def obter_pasta(
     pasta_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Consulta uma pasta pelo identificador.
 

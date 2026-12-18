@@ -15,6 +15,36 @@ from app.schemas.partial import PartialUpdate
 
 # Perfis de acesso possíveis: administrador ou membro comum.
 Perfil = Literal["ADMIN", "MEMBRO"]
+TipoAcesso = Literal["FOCUS", "CLIENTE"]
+
+MODULOS_VALIDOS = {
+    "home",
+    "assinatura",
+    "files",
+    "calendar",
+    "empresas",
+    "mensalidades",
+    "backlogs",
+    "notebooks",
+    "chatbots",
+    "team",
+    "audit",
+}
+
+
+def normalizar_modulos(modulos: list[str] | None) -> list[str] | None:
+    """Normaliza/valida a lista de módulos permitidos."""
+    if modulos is None:
+        return None
+    limpos: list[str] = []
+    for m in modulos:
+        if m not in MODULOS_VALIDOS:
+            raise ValueError(f"Módulo inválido: {m}")
+        if m not in limpos:
+            limpos.append(m)
+    if "home" not in limpos:
+        limpos.insert(0, "home")
+    return limpos
 
 
 class UsuarioBase(BaseModel):
@@ -28,8 +58,19 @@ class UsuarioBase(BaseModel):
     cargo: Optional[str] = Field(default=None, max_length=100)
     # Perfil de acesso; padrão "MEMBRO".
     perfil: Perfil = "MEMBRO"
+    # Tipo de acesso: colaborador interno Focus ou cliente.
+    tipo_acesso: TipoAcesso = "FOCUS"
+    # Empresa/workspace do usuário; quando omitida, usa a do criador.
+    empresa_id: Optional[int] = None
+    # Módulos permitidos (override). Nulo = padrão do perfil/tipo.
+    modulos_permitidos: Optional[list[str]] = None
     # Setor ao qual o usuário pertence (chave estrangeira); opcional.
     setor_id: Optional[int] = None
+
+    @field_validator("modulos_permitidos")
+    @classmethod
+    def validar_modulos(cls, valor: list[str] | None) -> list[str] | None:
+        return normalizar_modulos(valor)
 
 
 class UsuarioCreate(UsuarioBase):
@@ -60,8 +101,15 @@ class UsuarioResponse(BaseModel):
     email: EmailStr
     cargo: Optional[str] = None
     perfil: Perfil
+    tipo_acesso: TipoAcesso = "FOCUS"
+    modulos_permitidos: Optional[list[str]] = None
+    empresa_id: Optional[int] = None
     # Indica se o usuário está ativo no sistema.
     ativo: bool
+    # Força a troca de senha no próximo acesso (convites).
+    deve_trocar_senha: bool = False
+    # Treinamento guiado do primeiro acesso concluído.
+    onboarding_concluido: bool = False
     # Data/hora de cadastro.
     data_cadastro: datetime
     setor_id: Optional[int] = None
@@ -83,6 +131,8 @@ class UsuarioResumo(BaseModel):
     nome_completo: str
     email: EmailStr
     perfil: Perfil
+    tipo_acesso: TipoAcesso = "FOCUS"
+    empresa_id: Optional[int] = None
 
     # MIGRAÇÃO PYDANTIC V2: ``class Config`` substituído por ``model_config``.
     # A conversão de objetos ``Usuario`` em respostas continua funcionando
@@ -98,13 +148,21 @@ class UsuarioUpdate(PartialUpdate):
     """
 
     # Cargo e setor são nullable no modelo; nome, e-mail e perfil não.
-    campos_limpaveis = frozenset({"cargo", "setor_id"})
+    campos_limpaveis = frozenset({"cargo", "setor_id", "modulos_permitidos"})
 
     nome_completo: Optional[str] = Field(default=None, min_length=2, max_length=150)
     email: Optional[EmailStr] = None
     cargo: Optional[str] = Field(default=None, max_length=100)
     perfil: Optional[Perfil] = None
+    tipo_acesso: Optional[TipoAcesso] = None
+    modulos_permitidos: Optional[list[str]] = None
+    empresa_id: Optional[int] = None
     setor_id: Optional[int] = None
+
+    @field_validator("modulos_permitidos")
+    @classmethod
+    def validar_modulos(cls, valor: list[str] | None) -> list[str] | None:
+        return normalizar_modulos(valor)
 
 
 class UsuarioSelfUpdate(PartialUpdate):
@@ -119,3 +177,34 @@ class UsuarioSelfUpdate(PartialUpdate):
 
     nome_completo: Optional[str] = Field(default=None, min_length=2, max_length=150)
     cargo: Optional[str] = Field(default=None, max_length=100)
+
+
+class ConviteCreate(BaseModel):
+    """Payload de convite de um novo usuário (sem senha inicial).
+
+    A senha é gerada aleatoriamente e o usuário define a sua pelo link do
+    e-mail de convite.
+    """
+
+    nome_completo: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    cargo: Optional[str] = Field(default=None, max_length=100)
+    perfil: Perfil = "MEMBRO"
+    tipo_acesso: TipoAcesso = "FOCUS"
+    modulos_permitidos: Optional[list[str]] = None
+    empresa_id: Optional[int] = None
+    setor_id: Optional[int] = None
+
+    @field_validator("modulos_permitidos")
+    @classmethod
+    def validar_modulos(cls, valor: list[str] | None) -> list[str] | None:
+        return normalizar_modulos(valor)
+
+
+class ConviteResponse(BaseModel):
+    """Usuário convidado + status do envio do e-mail."""
+
+    usuario: UsuarioResponse
+    email_enviado: bool = False
+    # Link do convite, preenchido apenas fora de produção.
+    link: Optional[str] = None

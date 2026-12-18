@@ -9,11 +9,12 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, Numeric, String
 from sqlalchemy.orm import relationship
 
+from app.core.tenant import EmpresaTenantMixin
 from app.database import Base
 from app.model.usuario import participantes_reuniao
 
 
-class MensalidadeCliente(Base):
+class MensalidadeCliente(EmpresaTenantMixin, Base):
     """Representa a mensalidade de um cliente e o seu status de pagamento."""
 
     __tablename__ = "mensalidades_clientes"
@@ -28,7 +29,7 @@ class MensalidadeCliente(Base):
     observacao = Column(String(255), nullable=True)
 
 
-class TarefaPessoal(Base):
+class TarefaPessoal(EmpresaTenantMixin, Base):
     """Tarefa de uso individual, vinculada ao usuário que a criou."""
 
     __tablename__ = "tarefas_pessoais"
@@ -43,7 +44,7 @@ class TarefaPessoal(Base):
     usuario = relationship("Usuario", back_populates="tarefas_pessoais")
 
 
-class Reuniao(Base):
+class Reuniao(EmpresaTenantMixin, Base):
     """Reunião com período definido, criador e lista de participantes."""
 
     __tablename__ = "reunioes"

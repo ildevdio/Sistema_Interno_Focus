@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 
+from app.core.tenant import EmpresaTenantMixin
 from app.database import Base
 
 
-class Categoria(Base):
+class Categoria(EmpresaTenantMixin, Base):
     """Categoria usada para classificar arquivos."""
 
     __tablename__ = "categorias"
@@ -25,7 +26,7 @@ class Categoria(Base):
     arquivos = relationship("Arquivo", back_populates="categoria_rel")
 
 
-class Pasta(Base):
+class Pasta(EmpresaTenantMixin, Base):
     """Pasta de arquivos que pode conter subpastas, formando uma árvore."""
 
     __tablename__ = "pastas"

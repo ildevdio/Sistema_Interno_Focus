@@ -50,6 +50,39 @@ class Settings(BaseSettings):
     first_admin_password: str = ""
     first_admin_nome: str = "Administrador"
 
+    # URL pública do frontend, usada nos links de convite/reset de senha.
+    frontend_url: str = "http://localhost:5173"
+
+    # Dias de trial gratuito concedidos a cada nova empresa.
+    trial_dias: int = 14
+
+    # Integrações externas (e-shop e SyDesk). Os tokens ficam sempre no
+    # ambiente/.env, nunca no código ou no banco.
+    eshop_api_url: str = "https://e-shop-bcei.onrender.com"
+    eshop_api_token: str = ""
+    sydesk_api_url: str = ""
+    sydesk_api_token: str = ""
+
+    # Envio de e-mail (convites e recuperação de senha). Sem SMTP_HOST
+    # configurado, as mensagens apenas são registradas no log.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "no-reply@focus-solutions.tech"
+    smtp_tls: bool = True
+
+    # Integração com provedores de IA usados pelos chatbots.
+    # "simulado" não consome rede; "openai_compativel" cobre OpenAI, Ollama,
+    # LM Studio, vLLM e qualquer serviço com o mesmo contrato HTTP.
+    ia_provedor_padrao: str = "simulado"
+    ia_base_url: str = "https://api.openai.com/v1"
+    ia_api_key: str = ""
+    ia_timeout_segundos: float = 60.0
+    ia_max_tokens_padrao: int = 512
+    # Quantas mensagens anteriores do mesmo canal entram como contexto.
+    ia_contexto_mensagens: int = 20
+
     @model_validator(mode="after")
     def validar_configuracao_de_producao(self) -> "Settings":
         """Impede configurações inseguras quando a aplicação roda em produção.

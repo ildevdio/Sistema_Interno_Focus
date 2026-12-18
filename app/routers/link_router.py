@@ -15,7 +15,7 @@ Endpoints expostos (prefixo ``/api/links``):
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import ensure_owner_or_admin, get_current_user
+from app.core.deps import ensure_owner_or_admin, get_current_user, require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.common import Mensagem, Page
@@ -30,7 +30,7 @@ router = APIRouter(prefix="/api/links", tags=["Biblioteca - Links Úteis"])
 def criar_link(
     link: LinkCreate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("files")),
 ):
     """Cria um novo link associado ao usuário autenticado.
 
@@ -48,7 +48,7 @@ def listar_links(
     categoria: str | None = None,
     usuario_id: int | None = None,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Lista links com paginação e filtros opcionais.
 
@@ -70,7 +70,7 @@ def listar_links(
 def obter_link(
     link_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Consulta um link pelo identificador.
 
@@ -88,7 +88,7 @@ def atualizar_link(
     link_id: int,
     dados: LinkUpdate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("files")),
 ):
     """Atualiza parcialmente um link.
 
@@ -108,7 +108,7 @@ def atualizar_link(
 def deletar_link(
     link_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("files")),
 ):
     """Exclui um link.
 

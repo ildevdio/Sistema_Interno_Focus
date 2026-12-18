@@ -27,7 +27,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.core.deps import ensure_owner_or_admin, get_current_user
+from app.core.deps import ensure_owner_or_admin, get_current_user, require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.arquivo_schema import (
@@ -53,7 +53,7 @@ def upload_arquivo(
     categoria_id: int | None = Form(None),
     pasta_id: int | None = Form(None),
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("files")),
 ):
     """Recebe o upload do arquivo e persiste os metadados do dono autenticado.
 
@@ -85,7 +85,7 @@ def upload_arquivo(
 def cadastrar_arquivo(
     arquivo: ArquivoCreate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("files")),
 ):
     """Cadastra um registro de arquivo sem upload binário (metadados apenas).
 
@@ -106,7 +106,7 @@ def listar_arquivos(
     pasta_id: int | None = None,
     usuario_id: int | None = None,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Lista arquivos com paginação e filtros opcionais.
 
@@ -132,7 +132,7 @@ def listar_arquivos(
 @router.get("/estatisticas", response_model=ArquivoEstatisticas)
 def estatisticas_arquivos(
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     return arquivo_service.estatisticas_arquivos(db)
 
@@ -141,7 +141,7 @@ def estatisticas_arquivos(
 def obter_arquivo(
     arquivo_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Consulta os metadados de um arquivo pelo identificador.
 
@@ -160,7 +160,7 @@ def obter_arquivo(
 def baixar_arquivo(
     arquivo_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("files")),
 ):
     """Baixa o conteúdo binário do arquivo armazenado.
 
@@ -184,7 +184,7 @@ def atualizar_arquivo(
     arquivo_id: int,
     dados: ArquivoUpdate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("files")),
 ):
     """Atualiza parcialmente os metadados de um arquivo existente.
 
@@ -208,7 +208,7 @@ def atualizar_arquivo(
 def deletar_arquivo(
     arquivo_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("files")),
 ):
     """Exclui um arquivo e seus metadados.
 

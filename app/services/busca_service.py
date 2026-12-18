@@ -263,14 +263,15 @@ def buscar(db: Session, termo: str, limite: int, usuario: Usuario) -> RespostaBu
             )
 
         # Colaboradores: pesquisa por nome completo OU e-mail.
-        for colaborador in (
-            db.query(Usuario)
-            .filter(
-                Usuario.nome_completo.ilike(padrao) | Usuario.email.ilike(padrao)
+        # Clientes enxergam apenas usuários da própria empresa.
+        consulta_usuarios = db.query(Usuario).filter(
+            Usuario.nome_completo.ilike(padrao) | Usuario.email.ilike(padrao)
+        )
+        if (usuario.tipo_acesso or "FOCUS") != "FOCUS":
+            consulta_usuarios = consulta_usuarios.filter(
+                Usuario.empresa_id == usuario.empresa_id
             )
-            .limit(limite)
-            .all()
-        ):
+        for colaborador in consulta_usuarios.limit(limite).all():
             resultados.append(
                 ResultadoBusca(
                     tipo="usuario",

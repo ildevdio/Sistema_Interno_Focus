@@ -66,3 +66,7 @@ def init_db() -> None:
     import app.model  # noqa: F401  (registra todos os modelos no metadata)
 
     Base.metadata.create_all(bind=engine)
+
+
+# Registra os eventos de isolamento multiempresa na classe ``Session``.
+import app.core.tenant  # noqa: E402,F401  (efeito colateral: listeners do SQLAlchemy)

@@ -19,7 +19,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import ensure_owner_or_admin, get_current_user
+from app.core.deps import ensure_owner_or_admin, get_current_user, require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.common import Mensagem, Page
@@ -39,7 +39,7 @@ router = APIRouter(prefix="/api/tarefas-pessoais", tags=["Agenda - Tarefas Pesso
 def criar_tarefa(
     tarefa: TarefaPessoalCreate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Cria uma tarefa pessoal para o usuário autenticado.
 
@@ -58,7 +58,7 @@ def listar_minhas_tarefas(
     data_limite_inicio: datetime | None = Query(None),
     data_limite_fim: datetime | None = Query(None),
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Lista as tarefas pessoais do usuário autenticado."""
     return tarefa_pessoal_service.listar_tarefas_por_usuario(
@@ -83,7 +83,7 @@ def listar_tarefas_usuario(
     data_limite_inicio: datetime | None = Query(None),
     data_limite_fim: datetime | None = Query(None),
     db: Session = Depends(get_db),
-    atual: Usuario = Depends(get_current_user),
+    atual: Usuario = Depends(require_modulo("calendar")),
 ):
     """Lista as tarefas pessoais de um usuário específico."""
     ensure_owner_or_admin(atual, usuario_id)
@@ -103,7 +103,7 @@ def listar_tarefas_usuario(
 def obter_tarefa(
     tarefa_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Consulta uma tarefa pessoal pelo identificador.
 
@@ -122,7 +122,7 @@ def atualizar_tarefa(
     tarefa_id: int,
     dados: TarefaPessoalUpdate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Atualiza parcialmente uma tarefa pessoal.
 
@@ -144,7 +144,7 @@ def alterar_status_tarefa(
     tarefa_id: int,
     dados: TarefaStatusUpdate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Altera somente o status de uma tarefa pessoal.
 
@@ -162,7 +162,7 @@ def alterar_status_tarefa(
 def deletar_tarefa(
     tarefa_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Exclui uma tarefa pessoal.
 

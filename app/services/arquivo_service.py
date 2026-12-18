@@ -14,6 +14,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.tenant import empresa_atual
 from app.core.validators import validar_setor  # noqa: F401  (mantém utilitário disponível)
 from app.model.biblioteca import Arquivo
 from app.model.categoria import Categoria, Pasta
@@ -239,7 +240,13 @@ def salvar_upload(
             detail=f"Extensão de arquivo não permitida: {extensao or 'sem extensão'}",
         )
     nome_seguro = f"{uuid4().hex}{extensao}"
-    destino = settings.upload_path / nome_seguro
+    # Cada empresa grava em sua pr�pria subpasta, isolando o armazenamento.
+    empresa_id = empresa_atual(db)
+    diretorio_empresa = (
+        settings.upload_path / str(empresa_id) if empresa_id is not None else settings.upload_path
+    )
+    diretorio_empresa.mkdir(parents=True, exist_ok=True)
+    destino = diretorio_empresa / nome_seguro
 
     tamanho = 0
     try:
@@ -252,6 +259,10 @@ def salvar_upload(
                         detail=f"O arquivo excede o limite de {settings.max_upload_size_mb} MB",
                     )
                 saida.write(chunk)
+        # Limite de armazenamento do plano: se estourar, o binário é apagado.
+        from app.services import assinatura_service
+
+        assinatura_service.verificar_pode_armazenar(db, empresa_id, tamanho)
     except Exception:
         destino.unlink(missing_ok=True)
         raise

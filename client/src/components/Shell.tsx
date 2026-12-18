@@ -1,17 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ComponentType, FormEvent } from 'react'
+import type { ComponentType, FormEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { api } from '../api/client'
-import type { Notificacao, ResultadoBusca, Usuario } from '../api/types'
+import type { ModuloAcesso, Notificacao, ResultadoBusca, Usuario } from '../api/types'
+import { labelTipoAcesso, podeAcessarModulo } from '../access'
 import {
   BrandMark,
   GeoBacklog,
   GeoBilling,
   GeoCalendar,
   GeoChatbots,
+  GeoEmpresas,
+  GeoAssinatura,
   GeoFiles,
   GeoHome,
   GeoNotebooks,
   GeoTeam,
+  GeoAudit,
   IconBell,
   IconCheck,
   IconLogout,
@@ -23,12 +27,17 @@ import {
 import Dashboard from './Dashboard'
 import Librarium from './Librarium'
 import CalendarView from './CalendarView'
+import Empresas from './Empresas'
+import Assinatura from './Assinatura'
+import Treinamento from './Treinamento'
+import EmpresaPicker from './EmpresaPicker'
 import Mensalidades from './Mensalidades'
 import Backlogs from './Backlogs'
 import Chatbots from './Chatbots'
 import Modal from './Modal'
 import Notebooks from './Notebooks'
 import Team from './Team'
+import AuditView from './AuditView'
 import ThemePicker from './ThemePicker'
 import { Toast } from './Toast'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -37,11 +46,14 @@ export type Section =
   | 'home'
   | 'files'
   | 'calendar'
+  | 'empresas'
+  | 'assinatura'
   | 'mensalidades'
   | 'backlogs'
   | 'notebooks'
   | 'chatbots'
   | 'team'
+  | 'audit'
 
 interface ShellProps {
   /** Usuário autenticado, usado no cabeçalho e no controle de permissões. */
@@ -56,16 +68,19 @@ const nav: {
   id: Section
   label: string
   icon: ComponentType<{ size?: number }>
-  adminOnly?: boolean
+  modulo: ModuloAcesso
 }[] = [
-  { id: 'home', label: 'Início', icon: GeoHome },
-  { id: 'files', label: 'Arquivos', icon: GeoFiles },
-  { id: 'calendar', label: 'Agenda', icon: GeoCalendar },
-  { id: 'mensalidades', label: 'Mensalidades', icon: GeoBilling, adminOnly: true },
-  { id: 'backlogs', label: 'Backlog', icon: GeoBacklog },
-  { id: 'notebooks', label: 'Notebooks', icon: GeoNotebooks },
-  { id: 'chatbots', label: 'Assistente IA', icon: GeoChatbots },
-  { id: 'team', label: 'Equipe', icon: GeoTeam, adminOnly: true },
+  { id: 'home', label: 'Início', icon: GeoHome, modulo: 'home' },
+  { id: 'files', label: 'Arquivos', icon: GeoFiles, modulo: 'files' },
+  { id: 'calendar', label: 'Agenda', icon: GeoCalendar, modulo: 'calendar' },
+  { id: 'empresas', label: 'Empresas', icon: GeoEmpresas, modulo: 'empresas' },
+  { id: 'assinatura', label: 'Assinatura', icon: GeoAssinatura, modulo: 'assinatura' },
+  { id: 'mensalidades', label: 'Mensalidades', icon: GeoBilling, modulo: 'mensalidades' },
+  { id: 'backlogs', label: 'Sessões', icon: GeoBacklog, modulo: 'backlogs' },
+  { id: 'notebooks', label: 'Notebooks', icon: GeoNotebooks, modulo: 'notebooks' },
+  { id: 'chatbots', label: 'Assistente IA', icon: GeoChatbots, modulo: 'chatbots' },
+  { id: 'team', label: 'Equipe', icon: GeoTeam, modulo: 'team' },
+  { id: 'audit', label: 'Auditoria', icon: GeoAudit, modulo: 'audit' },
 ]
 
 /** Título, subtítulo e placeholder de busca de cada seção. */
@@ -85,15 +100,25 @@ const meta: Record<Section, { title: string; subtitle: string; placeholder: stri
     subtitle: 'Reuniões e tarefas pessoais',
     placeholder: 'Pesquisar compromissos',
   },
+  empresas: {
+    title: 'Empresas',
+    subtitle: 'Cadastro das empresas da plataforma',
+    placeholder: 'Pesquisar empresas',
+  },
+  assinatura: {
+    title: 'Assinatura',
+    subtitle: 'Plano, trial e limites do workspace',
+    placeholder: 'Pesquisar no sistema',
+  },
   mensalidades: {
     title: 'Mensalidades',
     subtitle: 'Controle financeiro de clientes',
     placeholder: 'Pesquisar no sistema',
   },
   backlogs: {
-    title: 'Backlog',
-    subtitle: 'Demandas, melhorias e correções',
-    placeholder: 'Pesquisar itens do backlog',
+    title: 'Sessões',
+    subtitle: 'Kanbans do backlog organizados por sessão',
+    placeholder: 'Pesquisar nas Sessões',
   },
   notebooks: {
     title: 'Notebooks',
@@ -109,6 +134,11 @@ const meta: Record<Section, { title: string; subtitle: string; placeholder: stri
     title: 'Equipe',
     subtitle: 'Usuários, setores e permissões',
     placeholder: 'Pesquisar usuários e setores',
+  },
+  audit: {
+    title: 'Auditoria',
+    subtitle: 'Trilha de ações do sistema',
+    placeholder: 'Pesquisar no sistema',
   },
 }
 
@@ -169,11 +199,14 @@ const SECOES = new Set<Section>([
   'home',
   'files',
   'calendar',
+  'empresas',
+  'assinatura',
   'mensalidades',
   'backlogs',
   'notebooks',
   'chatbots',
   'team',
+  'audit',
 ])
 
 /** Lê a seção pedida na URL, se for válida. */
@@ -207,6 +240,8 @@ export default function Shell({
   const [buscando, setBuscando] = useState(false)
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [erroBusca, setErroBusca] = useState<string | null>(null)
+  // No mobile a barra vira um botão que abre a busca em modal.
+  const [buscaMobileAberta, setBuscaMobileAberta] = useState(false)
 
   // Notificações
   const [notificacoes, setNotificacoes] = useState<Notificacao[]>([])
@@ -223,6 +258,13 @@ export default function Shell({
   const [erroPerfil, setErroPerfil] = useState<string | null>(null)
 
   // Alteração de senha dentro do modal de perfil
+  // Troca de senha obrigatória (ex.: primeiro acesso após convite).
+  const [obSenhaAtual, setObSenhaAtual] = useState('')
+  const [obNovaSenha, setObNovaSenha] = useState('')
+  const [obConfirmar, setObConfirmar] = useState('')
+  const [obErro, setObErro] = useState<string | null>(null)
+  const [obSalvando, setObSalvando] = useState(false)
+
   const [senhaAtual, setSenhaAtual] = useState('')
   const [novaSenha, setNovaSenha] = useState('')
   const [confirmarSenha, setConfirmarSenha] = useState('')
@@ -234,13 +276,77 @@ export default function Shell({
   const buscaInputRef = useRef<HTMLInputElement>(null)
   const notificacoesRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLElement>(null)
+  const asideRef = useRef<HTMLElement>(null)
+  // Estado do arraste do bottom sheet: posição inicial e deslocamento atual.
+  const arrasteRef = useRef<{ inicioY: number; deslocamento: number; ativo: boolean } | null>(
+    null,
+  )
 
   const visibleNav = useMemo(
-    () => nav.filter((item) => !item.adminOnly || usuario.perfil === 'ADMIN'),
-    [usuario.perfil],
+    () => nav.filter((item) => podeAcessarModulo(usuario, item.modulo)),
+    [usuario],
   )
 
   const inicial = usuario.nome_completo.charAt(0).toUpperCase()
+
+  // Fecha o menu ao voltar para o layout desktop (evita backdrop preso).
+  useEffect(() => {
+    const consulta = window.matchMedia('(min-width: 901px)')
+    function aoMudar(evento: MediaQueryListEvent) {
+      if (evento.matches) setMenuAberto(false)
+    }
+    consulta.addEventListener('change', aoMudar)
+    return () => consulta.removeEventListener('change', aoMudar)
+  }, [])
+
+  // Com o menu mobile aberto: Esc fecha, o foco fica contido no sheet e o
+  // conteúdo do fundo não rola.
+  useEffect(() => {
+    if (!menuAberto) return
+    const anterior = document.activeElement as HTMLElement | null
+    const sidebar = asideRef.current
+    const focoInicial =
+      sidebar?.querySelector<HTMLElement>('.nav-item.active') ??
+      sidebar?.querySelector<HTMLElement>('button')
+    focoInicial?.focus()
+
+    function aoTeclar(evento: KeyboardEvent) {
+      if (evento.key === 'Escape') {
+        setMenuAberto(false)
+        return
+      }
+      if (evento.key !== 'Tab' || !sidebar) return
+      const itens = Array.from(
+        sidebar.querySelectorAll<HTMLElement>(
+          'button, [href], input, [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => !el.hasAttribute('disabled') && el.offsetParent !== null)
+      if (itens.length === 0) return
+      const primeiro = itens[0]
+      const ultimo = itens[itens.length - 1]
+      if (evento.shiftKey && document.activeElement === primeiro) {
+        evento.preventDefault()
+        ultimo.focus()
+      } else if (!evento.shiftKey && document.activeElement === ultimo) {
+        evento.preventDefault()
+        primeiro.focus()
+      }
+    }
+
+    document.addEventListener('keydown', aoTeclar)
+    const conteudo = contentRef.current
+    const overflowBody = document.body.style.overflow
+    const overflowConteudo = conteudo?.style.overflow ?? ''
+    document.body.style.overflow = 'hidden'
+    if (conteudo) conteudo.style.overflow = 'hidden'
+
+    return () => {
+      document.removeEventListener('keydown', aoTeclar)
+      document.body.style.overflow = overflowBody
+      if (conteudo) conteudo.style.overflow = overflowConteudo
+      anterior?.focus?.()
+    }
+  }, [menuAberto])
 
   // Atualiza posição do bloco ativo deslizante na barra lateral (inclusive após carga de fonte e resize)
   useLayoutEffect(() => {
@@ -267,6 +373,11 @@ export default function Shell({
     function onGlobalKey(evento: KeyboardEvent) {
       if ((evento.ctrlKey || evento.metaKey) && evento.key.toLowerCase() === 'k') {
         evento.preventDefault()
+        // No mobile a barra está oculta: abre o modal de busca.
+        if (window.matchMedia('(max-width: 900px)').matches) {
+          setBuscaMobileAberta(true)
+          return
+        }
         buscaInputRef.current?.focus()
         buscaInputRef.current?.select()
       }
@@ -357,6 +468,38 @@ export default function Shell({
     }
   }
 
+  /** Troca de senha obrigatória antes de continuar no sistema. */
+  async function salvarSenhaObrigatoria(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault()
+    setObErro(null)
+
+    if (!obSenhaAtual) {
+      setObErro('Informe a senha atual.')
+      return
+    }
+    if (obNovaSenha.length < 8 || !/[a-zA-Z]/.test(obNovaSenha) || !/\d/.test(obNovaSenha)) {
+      setObErro('A nova senha deve ter ao menos 8 caracteres, com letras e números.')
+      return
+    }
+    if (obNovaSenha !== obConfirmar) {
+      setObErro('A confirmação não corresponde à nova senha.')
+      return
+    }
+
+    setObSalvando(true)
+    try {
+      await api.auth.alterarSenha(obSenhaAtual, obNovaSenha)
+      // A troca revoga os tokens atuais: volta para o login.
+      onLogout()
+    } catch (falha) {
+      setObErro(
+        falha instanceof Error ? falha.message : 'Não foi possível alterar a senha.',
+      )
+    } finally {
+      setObSalvando(false)
+    }
+  }
+
   const naoLidas = notificacoesNaoLidas
 
   // Fecha os popovers ao clicar fora ou pressionar Escape.
@@ -389,8 +532,8 @@ export default function Shell({
   useEffect(() => {
     function aoMudarHash() {
       const destino = secaoDoHash() ?? 'home'
-      // Membro não acessa a seção de equipe.
-      if (destino === 'team' && usuario.perfil !== 'ADMIN') {
+      // Respeita RBAC por módulo.
+      if (!podeAcessarModulo(usuario, destino)) {
         window.history.replaceState(null, '', '#/home')
         setSection('home')
         return
@@ -402,7 +545,7 @@ export default function Shell({
     aoMudarHash()
     window.addEventListener('hashchange', aoMudarHash)
     return () => window.removeEventListener('hashchange', aoMudarHash)
-  }, [usuario.perfil])
+  }, [usuario])
 
   // Carrega as notificações do usuário ao montar e atualiza periodicamente.
   useEffect(() => {
@@ -483,6 +626,37 @@ export default function Shell({
     contentRef.current?.scrollTo(0, 0)
   }
 
+  /** Inicia o arraste do bottom sheet pelo puxador. */
+  function iniciarArraste(evento: ReactPointerEvent<HTMLDivElement>) {
+    evento.currentTarget.setPointerCapture(evento.pointerId)
+    arrasteRef.current = { inicioY: evento.clientY, deslocamento: 0, ativo: true }
+  }
+
+  /** Move o sheet junto com o dedo (apenas para baixo). */
+  function moverArraste(evento: ReactPointerEvent<HTMLDivElement>) {
+    const arraste = arrasteRef.current
+    const sidebar = asideRef.current
+    if (!arraste?.ativo || !sidebar) return
+    const deslocamento = Math.max(0, evento.clientY - arraste.inicioY)
+    arraste.deslocamento = deslocamento
+    sidebar.style.transition = 'none'
+    sidebar.style.transform = `translateY(${deslocamento}px)`
+  }
+
+  /** Fecha o sheet ao soltar o puxador arrastado o suficiente. */
+  function terminarArraste() {
+    const arraste = arrasteRef.current
+    if (!arraste?.ativo) return
+    arraste.ativo = false
+    const sidebar = asideRef.current
+    if (sidebar) {
+      sidebar.style.transition = ''
+      sidebar.style.transform = ''
+    }
+    if (arraste.deslocamento > 80) setMenuAberto(false)
+    arrasteRef.current = null
+  }
+
   /** Impede o recarregamento da página ao submeter a busca. */
   function submeterBusca(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
@@ -500,8 +674,54 @@ export default function Shell({
       }
     }
     setBuscaAberta(false)
+    setBuscaMobileAberta(false)
     setTermo('')
     setResultados([])
+  }
+
+  /** Atualiza o termo e limpa os estados quando a busca fica curta demais. */
+  function alterarTermo(valor: string) {
+    setTermo(valor)
+    const limpo = valor.trim()
+    if (limpo.length < 2) {
+      setResultados([])
+      setBuscaAberta(false)
+      setErroBusca(null)
+      setBuscando(false)
+    }
+  }
+
+  /** Lista de resultados compartilhada entre a barra (desktop) e o modal (mobile). */
+  function listaResultadosBusca() {
+    return (
+      <>
+        {buscando && (
+          <div className="search-status">
+            <span className="spinner" /> Buscando...
+          </div>
+        )}
+        {!buscando && erroBusca && <div className="search-status">{erroBusca}</div>}
+        {!buscando && !erroBusca && buscaAberta && resultados.length === 0 && (
+          <div className="search-status">Nenhum resultado encontrado.</div>
+        )}
+        {!buscando &&
+          resultados.map((resultado) => (
+            <button
+              type="button"
+              className="search-result"
+              key={`${resultado.tipo}-${resultado.id}`}
+              onClick={() => abrirResultado(resultado)}
+              role="option"
+            >
+              <span className="search-result-type">{resultado.tipo}</span>
+              <span className="search-result-body">
+                <strong>{resultado.titulo}</strong>
+                {resultado.descricao && <span>{resultado.descricao}</span>}
+              </span>
+            </button>
+          ))}
+      </>
+    )
   }
 
   /** Marca uma notificação como lida e navega para o link, se houver. */
@@ -564,10 +784,35 @@ export default function Shell({
         />
       )}
 
-      <aside className={`sidebar${menuAberto ? ' open' : ''}`}>
+      <aside
+        ref={asideRef}
+        className={`sidebar${menuAberto ? ' open' : ''}`}
+        role={menuAberto ? 'dialog' : undefined}
+        aria-modal={menuAberto || undefined}
+        aria-label={menuAberto ? 'Menu de navegação' : undefined}
+      >
+        {/* Puxador do bottom sheet (visível só no mobile): arrastar para baixo fecha. */}
+        <div
+          className="sheet-handle"
+          aria-hidden="true"
+          onPointerDown={iniciarArraste}
+          onPointerMove={moverArraste}
+          onPointerUp={terminarArraste}
+          onPointerCancel={terminarArraste}
+        />
+        {/* Fechamento explícito do sheet no mobile. */}
+        <button
+          type="button"
+          className="icon-btn sm sheet-close"
+          aria-label="Fechar menu"
+          onClick={() => setMenuAberto(false)}
+        >
+          <IconX size={15} />
+        </button>
+
         <div className="sidebar-brand">
           <div className="logo-mark" aria-hidden="true">
-            <BrandMark size={26} />
+            <BrandMark size={62} />
           </div>
           <div className="logo-text">
             <strong>Librarium</strong>
@@ -620,7 +865,7 @@ export default function Shell({
             </span>
             <span className="sidebar-user-info">
               <strong>{usuario.nome_completo}</strong>
-              <span>{usuario.perfil === 'ADMIN' ? 'Administrador' : 'Membro'}</span>
+              <span>{usuario.perfil === 'ADMIN' ? 'Administrador' : 'Membro'} · {labelTipoAcesso(usuario.tipo_acesso)}</span>
             </span>
           </button>
           <button type="button" className="logout-btn" onClick={onLogout}>
@@ -640,8 +885,7 @@ export default function Shell({
               aria-expanded={menuAberto}
               onClick={() => setMenuAberto((v) => !v)}
             >
-              <BrandMark size={18} />
-              <span>Menu</span>
+              <BrandMark size={44} />
             </button>
 
             {section !== 'home' && (
@@ -653,6 +897,18 @@ export default function Shell({
           </div>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="icon-btn search-mobile-btn"
+              aria-label="Abrir busca"
+              onClick={() => {
+                setBuscaMobileAberta(true)
+                if (termo.trim().length >= 2) setBuscaAberta(true)
+              }}
+            >
+              <IconSearch size={17} />
+            </button>
+
             <div className="search-wrapper" ref={buscaRef}>
               <form className="search-bar" onSubmit={submeterBusca}>
                 <IconSearch size={16} />
@@ -661,17 +917,7 @@ export default function Shell({
                   type="search"
                   placeholder={meta[section].placeholder}
                   value={termo}
-                  onChange={(evento) => {
-                    const valor = evento.target.value
-                    setTermo(valor)
-                    const limpo = valor.trim()
-                    if (limpo.length < 2) {
-                      setResultados([])
-                      setBuscaAberta(false)
-                      setErroBusca(null)
-                      setBuscando(false)
-                    }
-                  }}
+                  onChange={(evento) => alterarTermo(evento.target.value)}
                   onFocus={() => {
                     if (termo.trim().length >= 2) setBuscaAberta(true)
                   }}
@@ -683,33 +929,7 @@ export default function Shell({
 
               {buscaAberta && (
                 <div className="search-results" role="listbox">
-                  {buscando && (
-                    <div className="search-status">
-                      <span className="spinner" /> Buscando...
-                    </div>
-                  )}
-                  {!buscando && erroBusca && (
-                    <div className="search-status">{erroBusca}</div>
-                  )}
-                  {!buscando && !erroBusca && resultados.length === 0 && (
-                    <div className="search-status">Nenhum resultado encontrado.</div>
-                  )}
-                  {!buscando &&
-                    resultados.map((resultado) => (
-                      <button
-                        type="button"
-                        className="search-result"
-                        key={`${resultado.tipo}-${resultado.id}`}
-                        onClick={() => abrirResultado(resultado)}
-                        role="option"
-                      >
-                        <span className="search-result-type">{resultado.tipo}</span>
-                        <span className="search-result-body">
-                          <strong>{resultado.titulo}</strong>
-                          {resultado.descricao && <span>{resultado.descricao}</span>}
-                        </span>
-                      </button>
-                    ))}
+                  {listaResultadosBusca()}
                 </div>
               )}
             </div>
@@ -805,14 +1025,6 @@ export default function Shell({
             </div>
 
             <ThemePicker />
-            <button
-              type="button"
-              className="avatar avatar-btn"
-              title="Editar meu perfil"
-              onClick={abrirPerfil}
-            >
-              {inicial}
-            </button>
           </div>
         </header>
 
@@ -828,14 +1040,43 @@ export default function Shell({
             )}
             {section === 'files' && <Librarium usuario={usuario} />}
             {section === 'calendar' && <CalendarView usuario={usuario} />}
+            {section === 'empresas' && <Empresas />}
+            {section === 'assinatura' && <Assinatura usuario={usuario} />}
             {section === 'mensalidades' && <Mensalidades usuario={usuario} />}
             {section === 'backlogs' && <Backlogs usuario={usuario} />}
             {section === 'chatbots' && <Chatbots usuario={usuario} />}
             {section === 'notebooks' && <Notebooks usuario={usuario} />}
             {section === 'team' && <Team usuario={usuario} />}
+            {section === 'audit' && <AuditView />}
           </ErrorBoundary>
         </main>
       </div>
+
+      {buscaMobileAberta && (
+        <Modal titulo="Buscar" onClose={() => setBuscaMobileAberta(false)}>
+          <div className="busca-mobile">
+            <form className="search-bar sm" onSubmit={submeterBusca}>
+              <IconSearch size={16} />
+              <input
+                type="search"
+                placeholder={meta[section].placeholder}
+                value={termo}
+                onChange={(evento) => alterarTermo(evento.target.value)}
+                aria-label="Busca global"
+                maxLength={100}
+              />
+            </form>
+
+            {termo.trim().length >= 2 ? (
+              <div className="search-results modal" role="listbox">
+                {listaResultadosBusca()}
+              </div>
+            ) : (
+              <div className="search-status">Digite ao menos 2 caracteres para buscar.</div>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {perfilAberto && (
         <Modal titulo="Meu perfil" onClose={() => setPerfilAberto(false)}>
@@ -871,7 +1112,7 @@ export default function Shell({
               <span>Perfil de acesso</span>
               <input
                 type="text"
-                value={usuario.perfil === 'ADMIN' ? 'Administrador' : 'Membro'}
+                value={(usuario.perfil === 'ADMIN' ? 'Administrador' : 'Membro') + ' · ' + labelTipoAcesso(usuario.tipo_acesso)}
                 disabled
               />
             </label>
@@ -944,6 +1185,72 @@ export default function Shell({
             </div>
           </form>
         </Modal>
+      )}
+
+      {usuario.deve_trocar_senha && (
+        <Modal titulo="Defina sua nova senha" onClose={() => {}} fechavel={false}>
+          <form className="form-grid" onSubmit={salvarSenhaObrigatoria}>
+            <p className="muted">
+              Por segurança, troque a senha antes de continuar usando o sistema.
+            </p>
+
+            <label className="field">
+              <span>Senha atual</span>
+              <input
+                type="password"
+                value={obSenhaAtual}
+                onChange={(evento) => setObSenhaAtual(evento.target.value)}
+                placeholder="Sua senha atual"
+                autoComplete="current-password"
+              />
+            </label>
+
+            <div className="form-row">
+              <label className="field">
+                <span>Nova senha</span>
+                <input
+                  type="password"
+                  value={obNovaSenha}
+                  onChange={(evento) => setObNovaSenha(evento.target.value)}
+                  placeholder="Mínimo 8 caracteres"
+                  autoComplete="new-password"
+                  maxLength={128}
+                />
+              </label>
+
+              <label className="field">
+                <span>Confirmar nova senha</span>
+                <input
+                  type="password"
+                  value={obConfirmar}
+                  onChange={(evento) => setObConfirmar(evento.target.value)}
+                  placeholder="Repita a nova senha"
+                  autoComplete="new-password"
+                />
+              </label>
+            </div>
+
+            {obErro && <div className="form-error">{obErro}</div>}
+
+            <div className="form-actions">
+              <button type="submit" className="btn-primary" disabled={obSalvando}>
+                {obSalvando ? 'Salvando...' : 'Salvar nova senha'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {!usuario.empresa_id && !usuario.deve_trocar_senha && (
+        <EmpresaPicker
+          usuario={usuario}
+          onVinculado={onUsuarioAtualizado}
+          onLogout={onLogout}
+        />
+      )}
+
+      {usuario.empresa_id && !usuario.onboarding_concluido && !usuario.deve_trocar_senha && (
+        <Treinamento usuario={usuario} onConcluir={onUsuarioAtualizado} />
       )}
 
       <Toast />

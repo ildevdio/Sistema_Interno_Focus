@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { IconX } from './icons'
 
@@ -7,6 +8,8 @@ interface ModalProps {
   titulo: string
   /** Fecha o modal ao clicar no X, no backdrop ou pressionar Escape. */
   onClose: () => void
+  /** Quando false, o modal não pode ser fechado (ex.: troca de senha obrigatória). */
+  fechavel?: boolean
   children: ReactNode
 }
 
@@ -22,15 +25,17 @@ const FOCAVEIS =
  * Acessibilidade: foca o primeiro campo ao abrir, prende o Tab dentro do
  * diálogo, fecha com Escape e devolve o foco ao elemento de origem.
  */
-export default function Modal({ titulo, onClose, children }: ModalProps) {
+export default function Modal({ titulo, onClose, fechavel = true, children }: ModalProps) {
   const cardRef = useRef<HTMLDivElement>(null)
   const tituloId = useId()
 
   // Guarda o onClose mais recente sem re-executar o efeito a cada render
   // (o callback inline do pai muda de identidade a cada digitação).
   const onCloseRef = useRef(onClose)
+  const fechavelRef = useRef(fechavel)
   useEffect(() => {
     onCloseRef.current = onClose
+    fechavelRef.current = fechavel
   })
 
   useEffect(() => {
@@ -46,7 +51,7 @@ export default function Modal({ titulo, onClose, children }: ModalProps) {
 
     function aoPressionar(evento: KeyboardEvent) {
       if (evento.key === 'Escape') {
-        onCloseRef.current()
+        if (fechavelRef.current) onCloseRef.current()
         return
       }
       if (evento.key !== 'Tab' || !card) return
@@ -75,11 +80,11 @@ export default function Modal({ titulo, onClose, children }: ModalProps) {
     }
   }, [])
 
-  return (
+  return createPortal(
     <div
       className="modal-backdrop"
       onMouseDown={(evento) => {
-        if (evento.target === evento.currentTarget) onClose()
+        if (fechavel && evento.target === evento.currentTarget) onClose()
       }}
     >
       <div
@@ -92,12 +97,15 @@ export default function Modal({ titulo, onClose, children }: ModalProps) {
       >
         <header className="modal-head">
           <h3 id={tituloId}>{titulo}</h3>
-          <button className="icon-btn sm" aria-label="Fechar" onClick={onClose}>
-            <IconX size={15} />
-          </button>
+          {fechavel && (
+            <button className="icon-btn sm" aria-label="Fechar" onClick={onClose}>
+              <IconX size={15} />
+            </button>
+          )}
         </header>
         <div className="modal-body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

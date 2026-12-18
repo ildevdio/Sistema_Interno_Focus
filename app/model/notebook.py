@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 
+from app.core.tenant import EmpresaTenantMixin
 from app.database import Base
 
 
-class Notebook(Base):
+class Notebook(EmpresaTenantMixin, Base):
     """Representa uma anotação (notebook) pertencente a um usuário.
 
     Cada notebook pertence a exatamente um usuário (autor), possui um grupo

@@ -22,14 +22,36 @@ interface LoginProps {
   saindo?: boolean
 }
 
+/** Ação pendente recebida por link de e-mail (convite ou reset de senha). */
+interface AcaoLink {
+  acao: 'convite' | 'reset'
+  token: string
+}
+
+type Modo = 'login' | 'cadastro' | 'recuperar'
+
 const modules = [
   { icon: GeoFiles, name: 'Arquivos' },
   { icon: GeoCalendar, name: 'Agenda' },
   { icon: GeoBilling, name: 'Mensalidades' },
-  { icon: GeoBacklog, name: 'Backlog' },
+  { icon: GeoBacklog, name: 'Sessões' },
   { icon: GeoNotebooks, name: 'Notebooks' },
   { icon: GeoChatbots, name: 'Assistente IA' },
 ]
+
+/** Lê ``?acao=convite|reset&token=...`` da URL. */
+function lerAcaoDaUrl(): AcaoLink | null {
+  const params = new URLSearchParams(window.location.search)
+  const acao = params.get('acao')
+  const token = params.get('token')
+  if ((acao === 'convite' || acao === 'reset') && token) return { acao, token }
+  return null
+}
+
+/** Remove os parâmetros do link da barra de endereço após o uso. */
+function limparUrl(): void {
+  window.history.replaceState(null, '', window.location.pathname)
+}
 
 /** Traduz erros da API em mensagens claras e acionáveis para a tela de login. */
 function mensagemErroLogin(error: unknown): string {
@@ -43,12 +65,17 @@ function mensagemErroLogin(error: unknown): string {
 }
 
 export default function Login({ onLogin, saindo = false }: LoginProps) {
-  const [modoRegistro, setModoRegistro] = useState(false)
+  const [modo, setModo] = useState<Modo>('login')
+  const [linkAcao, setLinkAcao] = useState<AcaoLink | null>(lerAcaoDaUrl)
   const [nome, setNome] = useState('')
   const [email, setEmail] = useState('')
   const [senha, setSenha] = useState('')
+  const [novaSenha, setNovaSenha] = useState('')
+  const [confirmarSenha, setConfirmarSenha] = useState('')
   const [mostrarSenha, setMostrarSenha] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
+  const [mensagem, setMensagem] = useState<string | null>(null)
+  const [linkDev, setLinkDev] = useState<string | null>(null)
   const [carregando, setCarregando] = useState(false)
 
   const nomeLimpo = nome.trim()
@@ -57,10 +84,18 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
   // Explica por que o envio está bloqueado (inclusive quando o autofill
   // preenche apenas a senha deixando o e-mail vazio).
   const motivoDesabilitado: string | null = (() => {
-    if (modoRegistro) {
-      if (!nomeLimpo && !emailLimpo && !senha) {
-        return 'Preencha nome completo, e-mail e senha para continuar.'
-      }
+    if (linkAcao) {
+      if (!novaSenha || !confirmarSenha) return 'Preencha e confirme a nova senha.'
+      if (novaSenha.length < 8) return 'A nova senha deve ter ao menos 8 caracteres.'
+      if (novaSenha !== confirmarSenha) return 'As senhas não conferem.'
+      return null
+    }
+
+    if (modo === 'recuperar') {
+      return emailLimpo ? null : 'Informe seu e-mail para recuperar o acesso.'
+    }
+
+    if (modo === 'cadastro') {
       if (!nomeLimpo) return 'Informe seu nome completo para continuar.'
       if (!emailLimpo) return 'Informe seu e-mail para continuar.'
       if (!senha) return 'Informe sua senha para continuar.'
@@ -104,12 +139,17 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
     evento.currentTarget.style.setProperty('--dy', '0px')
   }
 
-  function alternarModo() {
-    setModoRegistro((valor) => !valor)
+  /** Troca de modo limpando os campos que não fazem sentido no novo formulário. */
+  function trocarModo(novo: Modo) {
+    setModo(novo)
     setErro(null)
+    setMensagem(null)
+    setLinkDev(null)
     setNome('')
     setEmail('')
     setSenha('')
+    setNovaSenha('')
+    setConfirmarSenha('')
   }
 
   async function handleSubmit(evento: FormEvent<HTMLFormElement>) {
@@ -120,15 +160,40 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
     }
 
     setErro(null)
+    setMensagem(null)
     setCarregando(true)
 
     try {
-      if (modoRegistro) {
-        await api.auth.registrar({
+      // Link de convite/reset: define a nova senha e volta ao login.
+      if (linkAcao) {
+        const resposta =
+          linkAcao.acao === 'convite'
+            ? await api.auth.aceitarConvite(linkAcao.token, novaSenha)
+            : await api.auth.resetarSenha(linkAcao.token, novaSenha)
+        setMensagem(resposta.mensagem)
+        setLinkAcao(null)
+        limparUrl()
+        setModo('login')
+        setNovaSenha('')
+        setConfirmarSenha('')
+        return
+      }
+
+      // Recuperação: apenas solicita o link e exibe a resposta neutra.
+      if (modo === 'recuperar') {
+        const resposta = await api.auth.esqueciSenha(emailLimpo)
+        setMensagem(resposta.mensagem)
+        setLinkDev(resposta.link ?? null)
+        return
+      }
+
+      // Cadastro: cria a conta (sem empresa) e já entra; o vínculo com a
+      // empresa é escolhido na tela seguinte (convite ou criar workspace).
+      if (modo === 'cadastro') {
+        await api.auth.cadastro({
           nome_completo: nomeLimpo,
           email: emailLimpo,
           senha,
-          perfil: 'ADMIN',
         })
       }
 
@@ -144,6 +209,24 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
     }
   }
 
+  const titulo = linkAcao
+    ? linkAcao.acao === 'convite'
+      ? 'Bem-vindo ao Librarium'
+      : 'Definir nova senha'
+    : modo === 'recuperar'
+      ? 'Recuperar acesso'
+      : modo === 'cadastro'
+        ? 'Criar minha conta'
+        : 'Entrar'
+
+  const subtitulo = linkAcao
+    ? 'Escolha a senha que você usará para acessar.'
+    : modo === 'recuperar'
+      ? 'Informe seu e-mail para receber o link de redefinição.'
+      : modo === 'cadastro'
+        ? 'Crie sua conta para começar a usar o Librarium.'
+        : 'Use seu e-mail corporativo e senha para acessar.'
+
   return (
     <div className={`login${saindo ? ' login-exit' : ''}`}>
       <div className="login-theme">
@@ -157,7 +240,7 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
       >
         <div className="login-brand-top">
           <div className="logo-mark" aria-hidden="true">
-            <BrandMark size={30} />
+            <BrandMark size={72} />
           </div>
           <div className="logo-text">
             <strong>Librarium</strong>
@@ -166,6 +249,7 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
         </div>
 
         <div className="login-brand-copy">
+          <p className="login-brand-eyebrow">Tecnologia sob medida. Soluções que fazem sentido.</p>
           <h1>
             O acervo interno
             <br />
@@ -194,19 +278,15 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
         <div className="login-panel">
           <div className="login-panel-head">
             <div className="login-mobile-brand">
-              <BrandMark size={24} />
+              <BrandMark size={60} />
               <strong>Librarium</strong>
             </div>
-            <h2>{modoRegistro ? 'Primeiro acesso' : 'Entrar'}</h2>
-            <p>
-              {modoRegistro
-                ? 'Cadastre o administrador inicial para iniciar o sistema.'
-                : 'Use seu e-mail corporativo e senha para acessar.'}
-            </p>
+            <h2>{titulo}</h2>
+            <p>{subtitulo}</p>
           </div>
 
           <form className="login-form" onSubmit={handleSubmit}>
-            {modoRegistro && (
+            {!linkAcao && modo === 'cadastro' && (
               <label className="field">
                 <span>Nome completo</span>
                 <input
@@ -219,41 +299,82 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
               </label>
             )}
 
-            <label className="field">
-              <span>E-mail</span>
-              <input
-                type="email"
-                placeholder="voce@focus.com"
-                autoComplete="username"
-                value={email}
-                onChange={(evento) => setEmail(evento.target.value)}
-              />
-            </label>
-
-            <label className="field">
-              <span>Senha</span>
-              <div className="field-password">
+            {!linkAcao && (
+              <label className="field">
+                <span>E-mail</span>
                 <input
-                  type={mostrarSenha ? 'text' : 'password'}
-                  placeholder="Digite sua senha"
-                  autoComplete={modoRegistro ? 'new-password' : 'current-password'}
-                  value={senha}
-                  onChange={(evento) => setSenha(evento.target.value)}
+                  type="email"
+                  placeholder="voce@focus.com"
+                  autoComplete="username"
+                  value={email}
+                  onChange={(evento) => setEmail(evento.target.value)}
                 />
-                <button
-                  type="button"
-                  className="field-eye"
-                  aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}
-                  onClick={() => setMostrarSenha((valor) => !valor)}
-                >
-                  {mostrarSenha ? <IconEyeOff size={18} /> : <IconEye size={18} />}
-                </button>
-              </div>
-            </label>
+              </label>
+            )}
+
+            {!linkAcao && modo !== 'recuperar' && (
+              <label className="field">
+                <span>Senha</span>
+                <div className="field-password">
+                  <input
+                    type={mostrarSenha ? 'text' : 'password'}
+                    placeholder="Digite sua senha"
+                    autoComplete={modo === 'cadastro' ? 'new-password' : 'current-password'}
+                    value={senha}
+                    onChange={(evento) => setSenha(evento.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="field-eye"
+                    aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}
+                    onClick={() => setMostrarSenha((valor) => !valor)}
+                  >
+                    {mostrarSenha ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                  </button>
+                </div>
+              </label>
+            )}
+
+            {linkAcao && (
+              <>
+                <label className="field">
+                  <span>Nova senha</span>
+                  <input
+                    type="password"
+                    placeholder="Mínimo 8 caracteres"
+                    autoComplete="new-password"
+                    value={novaSenha}
+                    onChange={(evento) => setNovaSenha(evento.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Confirmar nova senha</span>
+                  <input
+                    type="password"
+                    placeholder="Repita a nova senha"
+                    autoComplete="new-password"
+                    value={confirmarSenha}
+                    onChange={(evento) => setConfirmarSenha(evento.target.value)}
+                  />
+                </label>
+              </>
+            )}
 
             {erro && (
               <p className="form-error" role="alert">
                 {erro}
+              </p>
+            )}
+
+            {mensagem && (
+              <p className="form-success" role="status">
+                {mensagem}
+              </p>
+            )}
+
+            {linkDev && (
+              <p className="muted" style={{ fontSize: 13, wordBreak: 'break-all' }}>
+                Link (dev): <a className="link" href={linkDev}>{linkDev}</a>
               </p>
             )}
 
@@ -264,13 +385,41 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
                 aria-live="polite"
               >
                 {motivoDesabilitado ??
-                  (modoRegistro
-                    ? 'Disponível apenas com o banco vazio.'
-                    : 'Acesso restrito a colaboradores.')}
+                  (linkAcao
+                    ? 'O link expira e só pode ser usado uma vez.'
+                    : modo === 'recuperar'
+                      ? 'Enviaremos um link válido por 1 hora.'
+                      : modo === 'cadastro'
+                        ? 'Depois você escolhe entrar por convite ou criar seu workspace.'
+                        : 'Acesso restrito a colaboradores.')}
               </span>
-              <button type="button" className="link" onClick={alternarModo}>
-                {modoRegistro ? 'Já tenho conta' : 'Primeiro acesso'}
-              </button>
+              {modo === 'login' && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => trocarModo('recuperar')}
+                >
+                  Esqueci minha senha
+                </button>
+              )}
+              {modo === 'login' && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => trocarModo('cadastro')}
+                >
+                  Criar minha conta
+                </button>
+              )}
+              {modo !== 'login' && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => trocarModo('login')}
+                >
+                  Voltar ao login
+                </button>
+              )}
             </div>
 
             <button
@@ -282,12 +431,20 @@ export default function Login({ onLogin, saindo = false }: LoginProps) {
               onPointerLeave={soltarBotao}
             >
               {carregando
-                ? modoRegistro
-                  ? 'Criando administrador...'
-                  : 'Entrando...'
-                : modoRegistro
-                  ? 'Criar administrador'
-                  : 'Acessar'}
+                ? linkAcao
+                  ? 'Salvando...'
+                  : modo === 'recuperar'
+                    ? 'Enviando...'
+                    : modo === 'cadastro'
+                      ? 'Criando conta...'
+                      : 'Entrando...'
+                : linkAcao
+                  ? 'Salvar nova senha'
+                  : modo === 'recuperar'
+                    ? 'Enviar link'
+                    : modo === 'cadastro'
+                      ? 'Criar conta e entrar'
+                      : 'Acessar'}
             </button>
           </form>
         </div>

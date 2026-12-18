@@ -7,7 +7,7 @@ muitos-para-muitos entre usuários e reuniões.
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Table
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, JSON, String, Table
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -48,6 +48,14 @@ class Usuario(Base):
     cargo = Column(String(100), nullable=True)
     # Perfil de acesso do usuário (ex.: "MEMBRO"); valor padrão "MEMBRO".
     perfil = Column(String(255), default="MEMBRO", nullable=False)
+    # Tipo de acesso: "FOCUS" (colaborador interno) ou "CLIENTE".
+    tipo_acesso = Column(String(20), default="FOCUS", server_default="FOCUS", nullable=False)
+    # Lista de módulos permitidos (override). Quando nulo, usa o padrão do perfil/tipo.
+    modulos_permitidos = Column(JSON, nullable=True)
+    # Exige troca de senha no próximo acesso (ex.: usuário convidado).
+    deve_trocar_senha = Column(Boolean, default=False, server_default="0", nullable=False)
+    # Indica se o treinamento guiado do primeiro acesso já foi concluído.
+    onboarding_concluido = Column(Boolean, default=False, server_default="0", nullable=False)
     # Indica se o usuário está ativo no sistema; inicia como True.
     ativo = Column(Boolean, default=True, nullable=False)
     # Versão do token: incrementada ao trocar senha/desativar usuário. Como o
@@ -56,6 +64,9 @@ class Usuario(Base):
     token_version = Column(Integer, default=0, server_default="0", nullable=False)
     # Data de cadastro preenchida automaticamente em UTC.
     data_cadastro = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    # Empresa/workspace ao qual o usuário pertence (isolamento multiempresa).
+    empresa_id = Column(Integer, nullable=True, index=True)
 
     # Chave estrangeira para o setor do usuário; opcional (usuário pode não ter setor).
     setor_id = Column(Integer, ForeignKey("setores.id"), nullable=True)

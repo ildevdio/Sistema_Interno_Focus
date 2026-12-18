@@ -1,21 +1,45 @@
 """Serviço de chatbots.
 
-Gerencia o cadastro e a listagem de chatbots, o histórico de mensagens e o
-envio de mensagens com geração de uma resposta simulada (regras por palavra-
-chave), além de impedir interação com chatbots offline.
+Gerencia o cadastro e a listagem de chatbots, o histórico de mensagens, o
+envio de mensagens via provedor de IA (real ou simulado), o playground
+isolado do histórico de produção, a avaliação humana das respostas e o
+versionamento da configuração de cada bot.
 """
 
 from fastapi import HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from app.model.chatbot import ChatMensagem, Chatbot
+from app.core.config import get_settings
+from app.model.chatbot import ChatMensagem, Chatbot, ChatbotVersao
 from app.model.usuario import Usuario
 from app.schemas.chatbot_schema import (
+    PROVEDORES_IA_VALIDOS,
     STATUS_CHATBOT_VALIDOS,
     ChatbotCreate,
     status_aceita_mensagens,
 )
 from app.services.common_service import montar_pagina, paginar
+from app.services.ia.base import MensagemIA
+from app.services.ia.factory import montar_configuracao, obter_provedor
+
+# Canais aceitos no envio/consulta de mensagens.
+CANAIS_VALIDOS = frozenset({"PRODUCAO", "PLAYGROUND"})
+CANAL_PADRAO = "PRODUCAO"
+
+# Campos do chatbot incluídos nos snapshots de versão.
+CAMPOS_CONFIG_VERSAO = (
+    "nome",
+    "descricao",
+    "versao",
+    "status",
+    "modelo",
+    "provedor",
+    "system_prompt",
+    "temperatura",
+    "top_p",
+    "max_tokens",
+)
 
 
 def _validar_status(status_bot: object) -> None:
@@ -43,6 +67,28 @@ def _validar_status(status_bot: object) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Status de chatbot inválido",
         )
+
+
+def _validar_provedor(provedor: object) -> None:
+    """Garante que o provedor informado é um dos suportados (mesma regra do Literal)."""
+    if provedor is not None and (
+        not isinstance(provedor, str) or provedor not in PROVEDORES_IA_VALIDOS
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provedor de IA inválido",
+        )
+
+
+def _validar_canal(canal: str) -> str:
+    """Normaliza e valida o canal, aceitando maiúsculas/minúsculas."""
+    normalizado = (canal or CANAL_PADRAO).strip().upper()
+    if normalizado not in CANAIS_VALIDOS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Canal inválido: use PRODUCAO ou PLAYGROUND",
+        )
+    return normalizado
 
 
 def obter_chatbot(db: Session, chatbot_id: int) -> Chatbot | None:
@@ -107,19 +153,24 @@ def criar_chatbot(db: Session, dados: ChatbotCreate, criador_id: int) -> Chatbot
         O chatbot persistido e recarregado do banco.
 
     Raises:
-        HTTPException: 422 quando o status informado não é um dos quatro
-            valores permitidos.
+        HTTPException: 422 quando status ou provedor não são valores válidos.
         Erros de banco são propagados.
     """
     # Validação extra da consistência do status. Não existe tratamento
     # diferenciado para ONLINE/ACTIVE/IDLE: todos são criados normalmente.
     _validar_status(dados.status)
+    _validar_provedor(dados.provedor)
     chatbot = Chatbot(
         nome=dados.nome,
         descricao=dados.descricao,
         versao=dados.versao,
         status=dados.status,
         modelo=dados.modelo,
+        provedor=dados.provedor,
+        system_prompt=dados.system_prompt,
+        temperatura=dados.temperatura,
+        top_p=dados.top_p,
+        max_tokens=dados.max_tokens,
         criador_id=criador_id,
     )
     db.add(chatbot)
@@ -140,13 +191,15 @@ def atualizar_chatbot(db: Session, chatbot: Chatbot, dados: dict) -> Chatbot:
         O chatbot atualizado e recarregado do banco.
 
     Raises:
-        HTTPException: 422 quando o status enviado é inválido.
+        HTTPException: 422 quando status ou provedor enviados são inválidos.
         Erros de banco são propagados.
     """
     # Se o status foi alterado, valida antes de aplicar. Trocar para IDLE
     # continua permitindo conversas; somente OFFLINE desativa o atendimento.
     if "status" in dados:
         _validar_status(dados["status"])
+    if "provedor" in dados:
+        _validar_provedor(dados["provedor"])
     # Aplica dinamicamente cada campo recebido.
     for campo, valor in dados.items():
         setattr(chatbot, campo, valor)
@@ -173,6 +226,7 @@ def deletar_chatbot(db: Session, chatbot: Chatbot) -> None:
 
 
 def _serializar_mensagem(mensagem: ChatMensagem) -> dict:
+    """Converte uma mensagem ORM no dicionário aceito pelo schema de resposta."""
     return {
         "id": mensagem.id,
         "chatbot_id": mensagem.chatbot_id,
@@ -180,6 +234,10 @@ def _serializar_mensagem(mensagem: ChatMensagem) -> dict:
         "usuario_nome": getattr(getattr(mensagem, "usuario", None), "nome_completo", None),
         "papel": mensagem.papel,
         "conteudo": mensagem.conteudo,
+        "canal": mensagem.canal or CANAL_PADRAO,
+        "avaliacao": mensagem.avaliacao,
+        "latencia_ms": mensagem.latencia_ms,
+        "tokens_usados": mensagem.tokens_usados,
         "criado_em": mensagem.criado_em,
     }
 
@@ -196,16 +254,22 @@ def listar_mensagens(
     usuario: Usuario,
     skip: int = 0,
     limit: int = 100,
+    canal: str = CANAL_PADRAO,
 ):
     """Lista o histórico de mensagens de um chatbot em ordem cronológica.
 
     Membros visualizam apenas as próprias mensagens. Administradores visualizam
-    todas as mensagens do chatbot.
+    todas as mensagens do chatbot. O canal (produção/playground) sempre filtra
+    a consulta, evitando que testes apareçam no histórico real.
     """
+    canal_normalizado = _validar_canal(canal)
     query = (
         db.query(ChatMensagem)
         .options(joinedload(ChatMensagem.usuario))
-        .filter(ChatMensagem.chatbot_id == chatbot_id)
+        .filter(
+            ChatMensagem.chatbot_id == chatbot_id,
+            ChatMensagem.canal == canal_normalizado,
+        )
     )
     if usuario.perfil != "ADMIN":
         query = query.filter(ChatMensagem.usuario_id == usuario.id)
@@ -214,43 +278,50 @@ def listar_mensagens(
     return _serializar_pagina_mensagens(items, total, skip, limit)
 
 
-def _gerar_resposta(conteudo: str) -> str:
-    """Gera uma resposta simulada com base em palavras-chave da mensagem.
+def _historico_para_ia(
+    db: Session,
+    chatbot_id: int,
+    usuario_id: int,
+    canal: str,
+    limite: int,
+) -> list[ChatMensagem]:
+    """Carrega as últimas mensagens do usuário no canal, em ordem cronológica.
 
-    Não há integração com modelo de linguagem real: é um mecanismo de regras
-    simples usado para simular o atendimento do chatbot.
-
-    Args:
-        conteudo: Texto enviado pelo usuário.
-
-    Returns:
-        A string de resposta correspondente à primeira regra que casar ou uma
-        resposta genérica padrão.
-
-    Raises:
-        Nenhuma exceção.
+    O contexto é sempre isolado por usuário e por canal: conversas de outras
+    pessoas (ou do playground) nunca alimentam a geração atual.
     """
-    # Normaliza para minúsculas para facilitar a comparação de palavras-chave.
-    termo = conteudo.lower()
-    if "jira" in termo or "ticket" in termo:
-        return (
-            "Perfeito. Registrei a solicitação e posso abrir um ticket no Jira "
-            "com o resumo da conversa e os anexos relevantes."
+    mensagens = (
+        db.query(ChatMensagem)
+        .filter(
+            ChatMensagem.chatbot_id == chatbot_id,
+            ChatMensagem.usuario_id == usuario_id,
+            ChatMensagem.canal == canal,
         )
-    if "log" in termo or "erro" in termo or "incidente" in termo:
-        return (
-            "Analisei o relato. Recomendo verificar os logs do serviço, a saúde do "
-            "cache e as métricas de latência antes de escalar o incidente."
-        )
-    if "mensalidade" in termo or "financeiro" in termo:
-        return (
-            "Posso ajudar com o módulo financeiro. Informe o cliente ou o período "
-            "desejado para eu resumir as mensalidades pendentes."
-        )
-    return (
-        "Entendido. Registrei sua mensagem e posso encaminhá-la para a equipe "
-        "responsável ou transformar o pedido em uma tarefa no backlog."
+        .order_by(ChatMensagem.criado_em.desc(), ChatMensagem.id.desc())
+        .limit(limite)
+        .all()
     )
+    return list(reversed(mensagens))
+
+
+def _montar_mensagens_ia(
+    chatbot: Chatbot,
+    historico: list[ChatMensagem],
+    conteudo: str,
+) -> list[MensagemIA]:
+    """Monta a lista de mensagens enviada ao provedor.
+
+    A ordem é: system prompt do bot (doutrina), histórico recente do canal e,
+    por fim, a mensagem atual do usuário.
+    """
+    mensagens: list[MensagemIA] = []
+    if chatbot.system_prompt:
+        mensagens.append(MensagemIA(papel="system", conteudo=chatbot.system_prompt))
+    for mensagem in historico:
+        papel = "user" if mensagem.papel == "USER" else "assistant"
+        mensagens.append(MensagemIA(papel=papel, conteudo=mensagem.conteudo))
+    mensagens.append(MensagemIA(papel="user", conteudo=conteudo))
+    return mensagens
 
 
 def enviar_mensagem(
@@ -258,19 +329,52 @@ def enviar_mensagem(
     chatbot: Chatbot,
     usuario: Usuario,
     conteudo: str,
+    canal: str = CANAL_PADRAO,
 ) -> tuple[dict, dict]:
-    """Registra a mensagem do usuário e gera/persiste a resposta do chatbot."""
+    """Registra a mensagem do usuário e gera/persiste a resposta do chatbot.
+
+    O provedor de IA é resolvido pela configuração do chatbot (simulado ou
+    OpenAI-compatível). A mensagem e a resposta só são persistidas quando a
+    geração funciona; falhas do provedor retornam erro sem sujar o histórico.
+
+    Args:
+        db: Sessão do SQLAlchemy.
+        chatbot: Chatbot que receberá a mensagem.
+        usuario: Usuário autenticado autor da mensagem.
+        conteudo: Texto enviado.
+        canal: PRODUCAO (histórico real) ou PLAYGROUND (teste efêmero).
+
+    Returns:
+        Tupla ``(mensagem_usuario, resposta)`` já serializadas.
+
+    Raises:
+        HTTPException: 409 quando o chatbot está offline; 502/503 quando o
+            provedor falha ou não está configurado.
+    """
+    canal_normalizado = _validar_canal(canal)
     if not status_aceita_mensagens(chatbot.status):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Este chatbot está offline",
         )
 
+    settings = get_settings()
+    historico = _historico_para_ia(
+        db,
+        chatbot_id=chatbot.id,
+        usuario_id=usuario.id,
+        canal=canal_normalizado,
+        limite=settings.ia_contexto_mensagens,
+    )
+    mensagens = _montar_mensagens_ia(chatbot, historico, conteudo)
+    resposta_ia = obter_provedor(chatbot).gerar(mensagens, montar_configuracao(chatbot))
+
     mensagem_usuario = ChatMensagem(
         chatbot_id=chatbot.id,
         usuario_id=usuario.id,
         papel="USER",
         conteudo=conteudo,
+        canal=canal_normalizado,
     )
     db.add(mensagem_usuario)
     db.flush()
@@ -279,7 +383,10 @@ def enviar_mensagem(
         chatbot_id=chatbot.id,
         usuario_id=usuario.id,
         papel="ASSISTANT",
-        conteudo=_gerar_resposta(conteudo),
+        conteudo=resposta_ia.conteudo,
+        canal=canal_normalizado,
+        latencia_ms=resposta_ia.latencia_ms,
+        tokens_usados=resposta_ia.tokens_usados,
     )
     db.add(resposta)
     db.commit()
@@ -288,3 +395,150 @@ def enviar_mensagem(
     mensagem_usuario.usuario = usuario
     resposta.usuario = usuario
     return _serializar_mensagem(mensagem_usuario), _serializar_mensagem(resposta)
+
+
+def limpar_conversa(
+    db: Session,
+    chatbot_id: int,
+    usuario: Usuario,
+    canal: str = CANAL_PADRAO,
+) -> int:
+    """Apaga as mensagens de um canal, devolvendo quantas foram removidas.
+
+    Membros apagam apenas as próprias mensagens; administradores apagam todas
+    as mensagens do canal. É o botão "limpar" do playground e da conversa.
+
+    Args:
+        db: Sessão do SQLAlchemy.
+        chatbot_id: Chatbot alvo.
+        usuario: Usuário autenticado.
+        canal: Canal cujo histórico será removido.
+
+    Returns:
+        Número de mensagens removidas.
+
+    Raises:
+        HTTPException: 422 para canal inválido.
+    """
+    canal_normalizado = _validar_canal(canal)
+    query = db.query(ChatMensagem).filter(
+        ChatMensagem.chatbot_id == chatbot_id,
+        ChatMensagem.canal == canal_normalizado,
+    )
+    if usuario.perfil != "ADMIN":
+        query = query.filter(ChatMensagem.usuario_id == usuario.id)
+    removidas = query.delete(synchronize_session=False)
+    db.commit()
+    return int(removidas)
+
+
+def avaliar_mensagem(
+    db: Session,
+    mensagem_id: int,
+    usuario: Usuario,
+    avaliacao: int | None,
+) -> dict:
+    """Grava (ou remove) a avaliação humana de uma resposta do assistente.
+
+    Args:
+        db: Sessão do SQLAlchemy.
+        mensagem_id: Mensagem a ser avaliada.
+        usuario: Usuário autenticado.
+        avaliacao: -1, 0, 1 ou ``None`` para limpar.
+
+    Returns:
+        A mensagem serializada com a nova avaliação.
+
+    Raises:
+        HTTPException: 404 se a mensagem não existir; 422 se a mensagem não
+            for do assistente; 403 se o usuário não for o autor nem admin.
+    """
+    mensagem = db.get(ChatMensagem, mensagem_id)
+    if not mensagem:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Mensagem não encontrada"
+        )
+    if mensagem.papel != "ASSISTANT":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Somente respostas do assistente podem ser avaliadas",
+        )
+    if usuario.perfil != "ADMIN" and mensagem.usuario_id != usuario.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Você não tem permissão para avaliar esta mensagem",
+        )
+    mensagem.avaliacao = avaliacao
+    db.commit()
+    db.refresh(mensagem)
+    return _serializar_mensagem(mensagem)
+
+
+def _snapshot_config(chatbot: Chatbot) -> dict:
+    """Captura a configuração atual do bot em um dicionário serializável."""
+    return {campo: getattr(chatbot, campo) for campo in CAMPOS_CONFIG_VERSAO}
+
+
+def listar_versoes(db: Session, chatbot_id: int) -> list[ChatbotVersao]:
+    """Lista as versões de configuração do chatbot, da mais recente para a mais antiga."""
+    return (
+        db.query(ChatbotVersao)
+        .filter(ChatbotVersao.chatbot_id == chatbot_id)
+        .order_by(ChatbotVersao.numero.desc())
+        .all()
+    )
+
+
+def obter_versao(db: Session, chatbot_id: int, versao_id: int) -> ChatbotVersao | None:
+    """Busca uma versão específica garantindo que pertence ao chatbot informado."""
+    return (
+        db.query(ChatbotVersao)
+        .filter(
+            ChatbotVersao.id == versao_id,
+            ChatbotVersao.chatbot_id == chatbot_id,
+        )
+        .first()
+    )
+
+
+def criar_versao(db: Session, chatbot: Chatbot, usuario: Usuario) -> ChatbotVersao:
+    """Cria um snapshot numerado da configuração atual do chatbot."""
+    ultimo_numero = (
+        db.query(func.max(ChatbotVersao.numero))
+        .filter(ChatbotVersao.chatbot_id == chatbot.id)
+        .scalar()
+        or 0
+    )
+    versao = ChatbotVersao(
+        chatbot_id=chatbot.id,
+        numero=int(ultimo_numero) + 1,
+        config=_snapshot_config(chatbot),
+        publicada=False,
+        criada_por_id=usuario.id,
+    )
+    db.add(versao)
+    db.commit()
+    db.refresh(versao)
+    return versao
+
+
+def restaurar_versao(db: Session, chatbot: Chatbot, versao: ChatbotVersao) -> Chatbot:
+    """Reaplica no chatbot a configuração salva em uma versão."""
+    for campo, valor in (versao.config or {}).items():
+        if campo in CAMPOS_CONFIG_VERSAO:
+            setattr(chatbot, campo, valor)
+    db.commit()
+    db.refresh(chatbot)
+    return chatbot
+
+
+def publicar_versao(db: Session, chatbot_id: int, versao: ChatbotVersao) -> ChatbotVersao:
+    """Marca uma versão como publicada, desmarcando as demais do chatbot."""
+    db.query(ChatbotVersao).filter(
+        ChatbotVersao.chatbot_id == chatbot_id,
+        ChatbotVersao.id != versao.id,
+    ).update({"publicada": False}, synchronize_session=False)
+    versao.publicada = True
+    db.commit()
+    db.refresh(versao)
+    return versao

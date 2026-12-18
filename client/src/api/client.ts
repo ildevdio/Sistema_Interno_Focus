@@ -11,14 +11,30 @@
 import type {
   Arquivo,
   ArquivoEstatisticas,
+  Assinatura,
+  AssinaturaAdminPayload,
+  Auditoria,
   BacklogItem,
   BacklogPayload,
+  CadastroPayload,
+  BacklogCampoConfig,
+  BacklogEtapaConfig,
+  BacklogSessao,
+  BacklogTipoConfig,
+  CanalMensagem,
   Categoria,
   Chatbot,
   ChatbotPayload,
+  ChatbotVersao,
   ChatMensagem,
   ChatResposta,
+  ConvitePayload,
+  ConviteResponse,
   DashboardResumo,
+  Empresa,
+  EmpresaPayload,
+  ExecucaoAvaliacao,
+  ExecucaoAvaliacaoResumo,
   Link,
   LinkPayload,
   Mensalidade,
@@ -27,15 +43,26 @@ import type {
   Notebook,
   NotebookPayload,
   Notificacao,
+  OnboardingPayload,
+  OperacaoTokenResponse,
   Page,
   Pasta,
+  Plano,
+  PlanoPayload,
   Reuniao,
   ReuniaoPayload,
   RespostaBusca,
   Setor,
   SetorPayload,
+  SolicitacaoEntrada,
+  SolicitacaoPayload,
   TarefaPessoal,
   TarefaPayload,
+  TestCenario,
+  TestCenarioPayload,
+  TestSuite,
+  TestSuitePayload,
+  TipoCampoBacklog,
   TokenResponse,
   Usuario,
   UsuarioCreatePayload,
@@ -244,6 +271,13 @@ export const api = {
         body: JSON.stringify(dados),
       }),
 
+    /** Cria uma conta sem empresa (vínculo escolhido depois). */
+    cadastro: (dados: CadastroPayload) =>
+      request<Usuario>('/auth/cadastro', {
+        method: 'POST',
+        body: JSON.stringify(dados),
+      }),
+
     /** Retorna o usuário autenticado a partir do token atual. */
     me: () => request<Usuario>('/auth/me'),
 
@@ -252,6 +286,34 @@ export const api = {
       request<{ mensagem: string }>('/auth/alterar-senha', {
         method: 'POST',
         body: JSON.stringify({ senha_atual, nova_senha }),
+      }),
+
+    /** Solicita o link de recuperação de senha (resposta neutra). */
+    esqueciSenha: (email: string) =>
+      request<OperacaoTokenResponse>('/auth/esqueci-senha', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }),
+
+    /** Redefine a senha usando o token recebido por e-mail. */
+    resetarSenha: (token: string, nova_senha: string) =>
+      request<{ mensagem: string }>('/auth/resetar-senha', {
+        method: 'POST',
+        body: JSON.stringify({ token, nova_senha }),
+      }),
+
+    /** Define a senha inicial a partir de um convite. */
+    aceitarConvite: (token: string, nova_senha: string) =>
+      request<{ mensagem: string }>('/auth/aceitar-convite', {
+        method: 'POST',
+        body: JSON.stringify({ token, nova_senha }),
+      }),
+
+    /** Cria um novo workspace (empresa) + primeiro administrador. */
+    onboarding: (dados: OnboardingPayload) =>
+      request<Usuario>('/auth/onboarding', {
+        method: 'POST',
+        body: JSON.stringify(dados),
       }),
   },
 
@@ -268,9 +330,18 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify(dados),
       }),
+    /** Marca o treinamento guiado do primeiro acesso como concluído. */
+    concluirTreinamento: () =>
+      request<Usuario>('/usuarios/me/treinamento-concluido', { method: 'POST' }),
     /** Cria um novo usuário (ação administrativa). */
     create: (dados: UsuarioCreatePayload) =>
       request<Usuario>('/usuarios/', {
+        method: 'POST',
+        body: JSON.stringify(dados),
+      }),
+    /** Convida um usuário: cria a conta e envia o link para definir a senha. */
+    convidar: (dados: ConvitePayload) =>
+      request<ConviteResponse>('/usuarios/convite', {
         method: 'POST',
         body: JSON.stringify(dados),
       }),
@@ -289,6 +360,59 @@ export const api = {
     /** Remove um usuário definitivamente. */
     remove: (id: number) =>
       request<{ mensagem: string }>(`/usuarios/${id}`, { method: 'DELETE' }),
+  },
+
+  /** Empresas/workspaces: gestão restrita a administradores internos Focus. */
+  empresas: {
+    /** Empresa do usuário logado. */
+    minha: () => request<Empresa>('/empresas/minha'),
+    /** Lista todas as empresas (Focus ADMIN). */
+    list: (params?: Record<string, string | number | boolean | null | undefined>) =>
+      request<Page<Empresa>>(`/empresas/${queryString(params)}`),
+    /** Consulta uma empresa pelo id (Focus ADMIN). */
+    obter: (id: number) => request<Empresa>(`/empresas/${id}`),
+    /** Cria uma empresa (Focus ADMIN). */
+    create: (dados: EmpresaPayload) =>
+      request<Empresa>('/empresas/', {
+        method: 'POST',
+        body: JSON.stringify(dados),
+      }),
+    /** Atualiza os dados cadastrais de uma empresa (Focus ADMIN). */
+    update: (id: number, dados: Partial<EmpresaPayload>) =>
+      request<Empresa>(`/empresas/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(dados),
+      }),
+    /** Exclui uma empresa sem usuários vinculados (Focus ADMIN). */
+    remove: (id: number) =>
+      request<{ mensagem: string }>(`/empresas/${id}`, { method: 'DELETE' }),
+  },
+
+  /** Vínculo de contas sem empresa (convite ou criação de workspace). */
+  onboarding: {
+    /** Pede entrada na empresa do código informado (notifica os admins). */
+    solicitarEntrada: (dados: SolicitacaoPayload) =>
+      request<SolicitacaoEntrada>('/onboarding/solicitar-entrada', {
+        method: 'POST',
+        body: JSON.stringify(dados),
+      }),
+    /** Cria o próprio workspace e vincula o usuário como administrador. */
+    criarWorkspace: (dados: EmpresaPayload) =>
+      request<Empresa>('/onboarding/criar-workspace', {
+        method: 'POST',
+        body: JSON.stringify(dados),
+      }),
+  },
+
+  /** Solicitações de entrada nas empresas (visão do administrador). */
+  solicitacoesEntrada: {
+    list: (params?: Record<string, string | number | boolean | null | undefined>) =>
+      request<Page<SolicitacaoEntrada>>(`/solicitacoes-entrada/${queryString(params)}`),
+    decidir: (id: number, status: 'APROVADA' | 'RECUSADA') =>
+      request<SolicitacaoEntrada>(`/solicitacoes-entrada/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }),
   },
 
   /** Setores da empresa usados para organizar usuários e itens. */
@@ -444,7 +568,7 @@ export const api = {
         body: JSON.stringify(dados),
       }),
     /** Altera somente o status do item (atalho para kanban/listas). */
-    status: (id: number, status: BacklogItem['status']) =>
+    status: (id: number, status: string) =>
       request<BacklogItem>(`/backlog/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
@@ -452,6 +576,96 @@ export const api = {
     /** Remove um item de backlog. */
     remove: (id: number) =>
       request<{ mensagem: string }>(`/backlog/${id}`, { method: 'DELETE' }),
+  },
+
+  /** Configuração da categoria Sessões: tipos, etapas, campos e sessões. */
+  backlogConfig: {
+    tipos: {
+      list: () => request<BacklogTipoConfig[]>('/backlog-config/tipos'),
+      create: (dados: { nome: string; cor?: string | null; ordem?: number; ativo?: boolean }) =>
+        request<BacklogTipoConfig>('/backlog-config/tipos', {
+          method: 'POST',
+          body: JSON.stringify(dados),
+        }),
+      update: (
+        id: number,
+        dados: Partial<{ nome: string; cor: string | null; ordem: number; ativo: boolean }>,
+      ) =>
+        request<BacklogTipoConfig>(`/backlog-config/tipos/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(dados),
+        }),
+      remove: (id: number) =>
+        request<{ mensagem: string }>(`/backlog-config/tipos/${id}`, { method: 'DELETE' }),
+    },
+    etapas: {
+      list: () => request<BacklogEtapaConfig[]>('/backlog-config/etapas'),
+      create: (dados: { nome: string; cor?: string | null; ordem?: number; ativo?: boolean }) =>
+        request<BacklogEtapaConfig>('/backlog-config/etapas', {
+          method: 'POST',
+          body: JSON.stringify(dados),
+        }),
+      update: (
+        id: number,
+        dados: Partial<{ nome: string; cor: string | null; ordem: number; ativo: boolean }>,
+      ) =>
+        request<BacklogEtapaConfig>(`/backlog-config/etapas/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(dados),
+        }),
+      remove: (id: number) =>
+        request<{ mensagem: string }>(`/backlog-config/etapas/${id}`, { method: 'DELETE' }),
+    },
+    campos: {
+      list: () => request<BacklogCampoConfig[]>('/backlog-config/campos'),
+      create: (dados: {
+        nome: string
+        tipo_campo?: TipoCampoBacklog
+        opcoes?: string[] | null
+        obrigatorio?: boolean
+        ordem?: number
+        ativo?: boolean
+      }) =>
+        request<BacklogCampoConfig>('/backlog-config/campos', {
+          method: 'POST',
+          body: JSON.stringify(dados),
+        }),
+      update: (
+        id: number,
+        dados: Partial<{
+          nome: string
+          tipo_campo: TipoCampoBacklog
+          opcoes: string[] | null
+          obrigatorio: boolean
+          ordem: number
+          ativo: boolean
+        }>,
+      ) =>
+        request<BacklogCampoConfig>(`/backlog-config/campos/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(dados),
+        }),
+      remove: (id: number) =>
+        request<{ mensagem: string }>(`/backlog-config/campos/${id}`, { method: 'DELETE' }),
+    },
+    sessoes: {
+      list: () => request<BacklogSessao[]>('/backlog-config/sessoes'),
+      create: (dados: { nome: string; descricao?: string | null; ordem?: number; ativa?: boolean }) =>
+        request<BacklogSessao>('/backlog-config/sessoes', {
+          method: 'POST',
+          body: JSON.stringify(dados),
+        }),
+      update: (
+        id: number,
+        dados: Partial<{ nome: string; descricao: string | null; ordem: number; ativa: boolean }>,
+      ) =>
+        request<BacklogSessao>(`/backlog-config/sessoes/${id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(dados),
+        }),
+      remove: (id: number) =>
+        request<{ mensagem: string }>(`/backlog-config/sessoes/${id}`, { method: 'DELETE' }),
+    },
   },
 
   /** Reuniões da agenda, incluindo participantes. */
@@ -541,7 +755,7 @@ export const api = {
       request<{ mensagem: string }>(`/mensalidades/${id}`, { method: 'DELETE' }),
   },
 
-  /** Chatbots de IA, incluindo histórico e envio de mensagens. */
+  /** Chatbots de IA, incluindo histórico, playground, versões e avaliação. */
   chatbots: {
     /** Lista chatbots com filtros e paginação opcionais. */
     list: (params?: Record<string, string | number | boolean | null | undefined>) =>
@@ -561,15 +775,96 @@ export const api = {
     /** Remove um chatbot. */
     remove: (id: number) =>
       request<{ mensagem: string }>(`/chatbots/${id}`, { method: 'DELETE' }),
-    /** Lista o histórico de mensagens de um chatbot. */
+    /** Lista o histórico de mensagens de um chatbot (por canal). */
     mensagens: (id: number, params?: Record<string, string | number | boolean | null | undefined>) =>
       request<Page<ChatMensagem>>(`/chatbots/${id}/mensagens${queryString(params)}`),
     /** Envia uma mensagem e devolve a resposta gerada pelo chatbot. */
-    enviar: (id: number, conteudo: string) =>
-      request<ChatResposta>(`/chatbots/${id}/mensagens`, {
+    enviar: (id: number, conteudo: string, canal: CanalMensagem = 'PRODUCAO') =>
+      request<ChatResposta>(`/chatbots/${id}/mensagens${queryString({ canal })}`, {
         method: 'POST',
         body: JSON.stringify({ conteudo }),
       }),
+    /** Limpa as mensagens de um canal (playground ou produção). */
+    limpar: (id: number, canal: CanalMensagem = 'PRODUCAO') =>
+      request<{ mensagem: string; removidas: number }>(
+        `/chatbots/${id}/mensagens${queryString({ canal })}`,
+        { method: 'DELETE' },
+      ),
+    /** Avalia (👍/👎/neutro) ou limpa a avaliação de uma resposta. */
+    avaliarMensagem: (mensagemId: number, avaliacao: -1 | 0 | 1 | null) =>
+      request<ChatMensagem>(`/chatbots/mensagens/${mensagemId}/avaliacao`, {
+        method: 'PATCH',
+        body: JSON.stringify({ avaliacao }),
+      }),
+    /** Lista os snapshots de configuração do chatbot. */
+    versoes: (id: number) => request<ChatbotVersao[]>(`/chatbots/${id}/versoes`),
+    /** Congela a configuração atual em uma nova versão. */
+    criarVersao: (id: number) =>
+      request<ChatbotVersao>(`/chatbots/${id}/versoes`, { method: 'POST' }),
+    /** Reaplica a configuração de uma versão anterior. */
+    restaurarVersao: (id: number, versaoId: number) =>
+      request<Chatbot>(`/chatbots/${id}/versoes/${versaoId}/restaurar`, { method: 'POST' }),
+    /** Marca uma versão como publicada/vigente. */
+    publicarVersao: (id: number, versaoId: number) =>
+      request<ChatbotVersao>(`/chatbots/${id}/versoes/${versaoId}/publicar`, {
+        method: 'POST',
+      }),
+    /** Lista a trilha de auditoria do chatbot (somente ADMIN). */
+    atividade: (id: number, params?: Record<string, string | number | boolean | null | undefined>) =>
+      request<Page<Auditoria>>(`/chatbots/${id}/atividade${queryString(params)}`),
+  },
+
+  /** Ambiente de avaliação: suítes, cenários, execução e resultados. */
+  avaliacao: {
+    /** Lista as suítes de teste de um chatbot. */
+    suites: (chatbotId: number) =>
+      request<TestSuite[]>(`/avaliacao/chatbots/${chatbotId}/suites`),
+    /** Cria uma suíte de teste. */
+    criarSuite: (chatbotId: number, dados: TestSuitePayload) =>
+      request<TestSuite>(`/avaliacao/chatbots/${chatbotId}/suites`, {
+        method: 'POST',
+        body: JSON.stringify(dados),
+      }),
+    /** Atualiza nome/descrição de uma suíte. */
+    atualizarSuite: (suiteId: number, dados: Partial<TestSuitePayload>) =>
+      request<TestSuite>(`/avaliacao/suites/${suiteId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(dados),
+      }),
+    /** Remove uma suíte (e seus cenários/execuções). */
+    removerSuite: (suiteId: number) =>
+      request<{ mensagem: string }>(`/avaliacao/suites/${suiteId}`, { method: 'DELETE' }),
+    /** Lista os cenários de uma suíte. */
+    cenarios: (suiteId: number) =>
+      request<TestCenario[]>(`/avaliacao/suites/${suiteId}/cenarios`),
+    /** Adiciona um cenário com expectativas à suíte. */
+    criarCenario: (suiteId: number, dados: TestCenarioPayload) =>
+      request<TestCenario>(`/avaliacao/suites/${suiteId}/cenarios`, {
+        method: 'POST',
+        body: JSON.stringify(dados),
+      }),
+    /** Atualiza parcialmente um cenário. */
+    atualizarCenario: (cenarioId: number, dados: Partial<TestCenarioPayload>) =>
+      request<TestCenario>(`/avaliacao/cenarios/${cenarioId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(dados),
+      }),
+    /** Remove um cenário. */
+    removerCenario: (cenarioId: number) =>
+      request<{ mensagem: string }>(`/avaliacao/cenarios/${cenarioId}`, {
+        method: 'DELETE',
+      }),
+    /** Executa todos os cenários da suíte contra a configuração atual do bot. */
+    executar: (suiteId: number) =>
+      request<ExecucaoAvaliacao>(`/avaliacao/suites/${suiteId}/executar`, {
+        method: 'POST',
+      }),
+    /** Lista as execuções da suíte. */
+    execucoes: (suiteId: number) =>
+      request<ExecucaoAvaliacaoResumo[]>(`/avaliacao/suites/${suiteId}/execucoes`),
+    /** Detalha uma execução com os resultados por cenário. */
+    execucao: (execucaoId: number) =>
+      request<ExecucaoAvaliacao>(`/avaliacao/execucoes/${execucaoId}`),
   },
 
   /** Notebooks/documentação interna organizados por grupo. */
@@ -610,5 +905,40 @@ export const api = {
     /** Remove uma notificação. */
     remove: (id: number) =>
       request<{ mensagem: string }>(`/notificacoes/${id}`, { method: 'DELETE' }),
+  },
+
+  /** Planos comerciais (catálogo e administração Focus). */
+  planos: {
+    list: (incluirInternos = false) =>
+      request<Plano[]>(
+        `/planos/${queryString({ incluir_internos: incluirInternos || undefined })}`,
+      ),
+    create: (dados: PlanoPayload) =>
+      request<Plano>('/planos/', { method: 'POST', body: JSON.stringify(dados) }),
+    update: (id: number, dados: Partial<PlanoPayload>) =>
+      request<Plano>(`/planos/${id}`, { method: 'PATCH', body: JSON.stringify(dados) }),
+  },
+
+  /** Assinatura da empresa (trial de 14 dias, plano e uso). */
+  assinatura: {
+    minha: () => request<Assinatura>('/assinatura/minha'),
+    assinar: (plano_id: number) =>
+      request<Assinatura>('/assinatura/assinar', {
+        method: 'POST',
+        body: JSON.stringify({ plano_id }),
+      }),
+    daEmpresa: (empresa_id: number) =>
+      request<Assinatura>(`/assinatura/empresa/${empresa_id}`),
+    atualizar: (empresa_id: number, dados: AssinaturaAdminPayload) =>
+      request<Assinatura>(`/assinatura/empresa/${empresa_id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(dados),
+      }),
+  },
+
+  /** Auditoria (trilha básica) - acesso interno Focus. */
+  auditoria: {
+    list: (params?: Record<string, string | number | boolean | null | undefined>) =>
+      request<Page<Auditoria>>(`/auditoria/${queryString(params)}`),
   },
 }

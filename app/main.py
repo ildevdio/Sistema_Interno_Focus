@@ -20,18 +20,26 @@ from app.core.config import get_settings
 from app.database import SessionLocal, get_db, init_db
 from app.routers import (
     arquivo_router,
+    assinatura_router,
+    auditoria_router,
     auth_router,
+    avaliacao_router,
+    backlog_config_router,
     backlog_router,
     busca_router,
     categoria_router,
     chatbot_router,
     dashboard_router,
+    empresa_router,
     link_router,
     mensalidade_cliente_router,
     notebook_router,
     notificacao_router,
+    onboarding_router,
+    plano_router,
     reuniao_router,
     setor_router,
+    solicitacao_entrada_router,
     tarefa_pessoal_router,
     usuario_router,
 )
@@ -181,6 +189,7 @@ app.include_router(auth_router.router)
 app.include_router(usuario_router.router)
 app.include_router(setor_router.router)
 app.include_router(backlog_router.router)
+app.include_router(backlog_config_router.router)
 app.include_router(arquivo_router.router)
 app.include_router(categoria_router.router)
 app.include_router(categoria_router.pasta_router)
@@ -189,7 +198,14 @@ app.include_router(reuniao_router.router)
 app.include_router(tarefa_pessoal_router.router)
 app.include_router(mensalidade_cliente_router.router)
 app.include_router(chatbot_router.router)
+app.include_router(avaliacao_router.router)
 app.include_router(notebook_router.router)
 app.include_router(notificacao_router.router)
+app.include_router(auditoria_router.router)
+app.include_router(empresa_router.router)
+app.include_router(plano_router.router)
+app.include_router(assinatura_router.router)
+app.include_router(onboarding_router.router)
+app.include_router(solicitacao_entrada_router.router)
 app.include_router(dashboard_router.router)
 app.include_router(busca_router.router)

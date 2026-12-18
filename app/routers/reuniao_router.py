@@ -21,7 +21,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import ensure_owner_or_admin, get_current_user
+from app.core.deps import ensure_owner_or_admin, get_current_user, require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.common import Mensagem, Page
@@ -37,7 +37,7 @@ router = APIRouter(prefix="/api/reunioes", tags=["Agenda - Reuniões"])
 def criar_reuniao(
     reuniao: ReuniaoCreate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Cria uma reunião e notifica os participantes convidados.
 
@@ -72,7 +72,7 @@ def listar_reunioes(
     criador_id: int | None = None,
     participante_id: int | None = None,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("calendar")),
 ):
     """Lista reuniões com paginação e filtros.
 
@@ -100,7 +100,7 @@ def listar_reunioes(
 def listar_proximas_reunioes(
     limite: int = Query(5, ge=1, le=50),
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("calendar")),
 ):
     """Lista as próximas reuniões, ordenadas cronologicamente.
 
@@ -117,7 +117,7 @@ def listar_proximas_reunioes(
 def obter_reuniao(
     reuniao_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("calendar")),
 ):
     """Consulta uma reunião pelo identificador.
 
@@ -135,7 +135,7 @@ def atualizar_reuniao(
     reuniao_id: int,
     dados: ReuniaoUpdate,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Atualiza parcialmente uma reunião.
 
@@ -157,7 +157,7 @@ def atualizar_reuniao(
 def deletar_reuniao(
     reuniao_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("calendar")),
 ):
     """Exclui uma reunião.
 
@@ -176,7 +176,7 @@ def deletar_reuniao(
 def listar_participantes(
     reuniao_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_modulo("calendar")),
 ):
     """Lista os participantes de uma reunião.
 
@@ -194,7 +194,7 @@ def adicionar_participante(
     reuniao_id: int,
     usuario_id: int,
     db: Session = Depends(get_db),
-    atual: Usuario = Depends(get_current_user),
+    atual: Usuario = Depends(require_modulo("calendar")),
 ):
     """Adiciona um participante à reunião e o notifica.
 
@@ -228,7 +228,7 @@ def remover_participante(
     reuniao_id: int,
     usuario_id: int,
     db: Session = Depends(get_db),
-    atual: Usuario = Depends(get_current_user),
+    atual: Usuario = Depends(require_modulo("calendar")),
 ):
     """Remove um participante da reunião.
 

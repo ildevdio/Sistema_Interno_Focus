@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.tenant import empresa_atual
 from app.model.agenda import Reuniao
 from app.model.usuario import Usuario
 from app.schemas.reuniao_schema import ReuniaoCreate
@@ -140,7 +141,12 @@ def _buscar_participantes(db: Session, ids: list[int]) -> list[Usuario]:
     # Lista vazia: não há nada a validar nem buscar.
     if not ids:
         return []
-    participantes = db.query(Usuario).filter(Usuario.id.in_(ids)).all()
+    consulta = db.query(Usuario).filter(Usuario.id.in_(ids))
+    # Isolamento multiempresa: só aceita participantes da empresa atual.
+    empresa_id = empresa_atual(db)
+    if empresa_id is not None:
+        consulta = consulta.filter(Usuario.empresa_id == empresa_id)
+    participantes = consulta.all()
     # Conjunto dos IDs efetivamente encontrados.
     encontrados = {p.id for p in participantes}
     # Diferença entre os IDs pedidos e os encontrados.

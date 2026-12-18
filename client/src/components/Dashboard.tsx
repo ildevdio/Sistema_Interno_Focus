@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react'
 import { api, ApiError } from '../api/client'
+import { podeAcessarModulo } from '../access'
 import type {
   Arquivo,
   BacklogItem,
@@ -157,46 +158,52 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
       setCarregando(true)
       setErro(null)
 
-      try {
-        const [
-          dadosResumo,
-          paginaTarefas,
-          paginaBacklogs,
-          paginaMensalidades,
-          paginaArquivos,
-        ] = await Promise.all([
+      // Cada bloco do painel depende de um módulo diferente. Consultamos
+      // apenas os permitidos e toleramos falhas individuais (allSettled):
+      // um 403 em Mensalidades, por exemplo, não derruba o painel inteiro.
+      const [resumoR, tarefasR, backlogsR, mensalidadesR, arquivosR] =
+        await Promise.allSettled([
           api.dashboard.resumo(),
-          api.tarefas.minhas({ limit: 8 }),
-          api.backlog.list({ limit: 12 }),
-          ehAdmin
+          podeAcessarModulo(usuario, 'calendar')
+            ? api.tarefas.minhas({ limit: 8 })
+            : Promise.resolve(null),
+          podeAcessarModulo(usuario, 'backlogs')
+            ? api.backlog.list({ limit: 12 })
+            : Promise.resolve(null),
+          ehAdmin && podeAcessarModulo(usuario, 'mensalidades')
             ? api.mensalidades.list({ limit: 12 })
-            : Promise.resolve({ items: [], total: 0, skip: 0, limit: 12 }),
-          api.arquivos.list({ limit: 6 }),
+            : Promise.resolve(null),
+          podeAcessarModulo(usuario, 'files')
+            ? api.arquivos.list({ limit: 6 })
+            : Promise.resolve(null),
         ])
 
-        if (!ativo) return
-        setResumo(dadosResumo)
-        setTarefas(paginaTarefas.items)
-        setBacklogs(paginaBacklogs.items)
-        setMensalidades(paginaMensalidades.items)
-        setArquivos(paginaArquivos.items)
-      } catch (error) {
-        if (!ativo) return
+      if (!ativo) return
+
+      if (resumoR.status === 'rejected') {
+        const motivo = resumoR.reason
         setErro(
-          error instanceof ApiError
-            ? error.message
-            : 'Não foi possível carregar o painel.',
+          motivo instanceof ApiError ? motivo.message : 'Não foi possível carregar o painel.',
         )
-      } finally {
-        if (ativo) setCarregando(false)
+      } else {
+        setResumo(resumoR.value)
+        setTarefas(tarefasR.status === 'fulfilled' && tarefasR.value ? tarefasR.value.items : [])
+        setBacklogs(backlogsR.status === 'fulfilled' && backlogsR.value ? backlogsR.value.items : [])
+        setMensalidades(
+          mensalidadesR.status === 'fulfilled' && mensalidadesR.value
+            ? mensalidadesR.value.items
+            : [],
+        )
+        setArquivos(arquivosR.status === 'fulfilled' && arquivosR.value ? arquivosR.value.items : [])
       }
+      setCarregando(false)
     }
 
     void carregar()
     return () => {
       ativo = false
     }
-  }, [ehAdmin])
+  }, [ehAdmin, usuario])
 
   const agora = new Date()
   const diaNumero = String(agora.getDate()).padStart(2, '0')
@@ -353,7 +360,7 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
           <div className="col-head">
             <h2>
               <GeoBacklog size={13} />
-              <span>Backlog</span>
+              <span>Sessões</span>
               <b className="col-count">{backlogItens.length}</b>
             </h2>
             <button
@@ -450,7 +457,7 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
         {arquivos.length === 0 ? (
           <div className="acervo-empty">
             <span className="acervo-empty-mark" aria-hidden="true">
-              <BrandMark size={18} />
+              <BrandMark size={44} />
             </span>
             <p>Nenhum arquivo adicionado ao acervo ainda.</p>
             <button
@@ -532,7 +539,7 @@ export default function Dashboard({ usuario, onNavigate }: DashboardProps) {
               <GeoBacklog size={22} />
             </span>
             <span className="bento-body">
-              <strong>Backlog</strong>
+              <strong>Sessões</strong>
               <span>Demandas e prioridades</span>
             </span>
             <IconChevronRight size={14} className="bento-arrow" />

@@ -18,4 +18,6 @@ RUN mkdir -p uploads
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Forma shell para expandir $PORT: o Render define a porta em que o serviço
+# deve escutar (localmente cai no 8000 padrão).
+CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}

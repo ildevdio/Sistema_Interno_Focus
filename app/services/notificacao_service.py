@@ -9,6 +9,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.model.notificacao import Notificacao
+from app.model.usuario import Usuario
 from app.schemas.notificacao_schema import NotificacaoCreate
 from app.services.common_service import montar_pagina, paginar
 
@@ -82,12 +83,15 @@ def criar_notificacao(db: Session, dados: NotificacaoCreate) -> Notificacao:
     Raises:
         Erros de banco são propagados.
     """
+    # A notifica��o pertence � empresa do destinat�rio (isolamento multiempresa).
+    destino = db.get(Usuario, dados.usuario_id)
     notificacao = Notificacao(
         usuario_id=dados.usuario_id,
         titulo=dados.titulo,
         mensagem=dados.mensagem,
         tipo=dados.tipo,
         link=dados.link,
+        empresa_id=destino.empresa_id if destino else None,
     )
     db.add(notificacao)
     db.commit()
@@ -121,6 +125,7 @@ def criar_para_usuarios(
     """
     # ``set`` remove IDs duplicados, evitando notificações repetidas.
     for usuario_id in set(usuario_ids):
+        destino = db.get(Usuario, usuario_id)
         db.add(
             Notificacao(
                 usuario_id=usuario_id,
@@ -128,6 +133,7 @@ def criar_para_usuarios(
                 mensagem=mensagem,
                 tipo=tipo,
                 link=link,
+                empresa_id=destino.empresa_id if destino else None,
             )
         )
     # Um único commit persiste todas as notificações do lote.

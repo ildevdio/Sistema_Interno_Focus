@@ -9,9 +9,12 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password, verify_password
+from app.core.tenant import empresa_atual
 from app.core.validators import validar_setor
+from app.model.empresa import Empresa
 from app.model.usuario import Usuario
 from app.schemas.usuario_schema import UsuarioCreate
+from app.services import empresa_service
 from app.services.common_service import montar_pagina, paginar
 
 
@@ -54,6 +57,7 @@ def listar_usuarios(
     busca: str | None = None,
     ativo: bool | None = None,
     setor_id: int | None = None,
+    empresa_id: int | None = None,
 ):
     """Lista usuários com busca textual, filtros de ativação/setor e paginação.
 
@@ -82,6 +86,8 @@ def listar_usuarios(
         query = query.filter(Usuario.ativo == ativo)
     if setor_id is not None:
         query = query.filter(Usuario.setor_id == setor_id)
+    if empresa_id is not None:
+        query = query.filter(Usuario.empresa_id == empresa_id)
 
     # Ordena alfabeticamente pelo nome completo.
     query = query.order_by(Usuario.nome_completo)
@@ -112,6 +118,18 @@ def criar_usuario(db: Session, usuario: UsuarioCreate) -> Usuario:
     # Valida a existência do setor, quando informado.
     validar_setor(db, usuario.setor_id)
 
+    # Empresa: a informada no payload, a da requisição atual ou a padrão.
+    empresa_id = usuario.empresa_id or empresa_atual(db)
+    if empresa_id is not None and not db.get(Empresa, empresa_id):
+        raise HTTPException(status_code=404, detail="Empresa não encontrada")
+    if empresa_id is None:
+        empresa_id = empresa_service.obter_empresa_padrao(db).id
+
+    # Limites do plano (assentos) antes de criar mais um usuário.
+    from app.services import assinatura_service
+
+    assinatura_service.verificar_pode_criar_usuario(db, empresa_id)
+
     db_usuario = Usuario(
         nome_completo=usuario.nome_completo,
         email=usuario.email,
@@ -119,6 +137,9 @@ def criar_usuario(db: Session, usuario: UsuarioCreate) -> Usuario:
         senha_hash=hash_password(usuario.senha),
         cargo=usuario.cargo,
         perfil=usuario.perfil,
+        tipo_acesso=getattr(usuario, "tipo_acesso", "FOCUS") or "FOCUS",
+        modulos_permitidos=getattr(usuario, "modulos_permitidos", None),
+        empresa_id=empresa_id,
         setor_id=usuario.setor_id,
     )
     db.add(db_usuario)
@@ -152,6 +173,9 @@ def atualizar_usuario(db: Session, db_usuario: Usuario, dados: dict) -> Usuario:
     # Se o setor foi informado, valida sua existência.
     if "setor_id" in dados:
         validar_setor(db, dados["setor_id"])
+    # Empresa só muda para uma empresa existente.
+    if dados.get("empresa_id") is not None and not db.get(Empresa, dados["empresa_id"]):
+        raise HTTPException(status_code=404, detail="Empresa não encontrada")
 
     # Aplica os campos recebidos dinamicamente.
     for campo, valor in dados.items():
@@ -242,6 +266,8 @@ def alterar_senha(db: Session, db_usuario: Usuario, senha_atual: str, nova_senha
         )
     # Gera e persiste o hash da nova senha.
     db_usuario.senha_hash = hash_password(nova_senha)
+    # A troca voluntária encerra a exigência de troca no próximo acesso.
+    db_usuario.deve_trocar_senha = False
     # Revoga todos os tokens emitidos antes da troca (access e refresh).
     db_usuario.token_version += 1
     db.commit()

@@ -10,7 +10,7 @@ Endpoints expostos (prefixo ``/api/dashboard``):
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, require_modulo
 from app.database import get_db
 from app.model.usuario import Usuario
 from app.schemas.dashboard_schema import DashboardResumo
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 @router.get("/resumo", response_model=DashboardResumo)
 def obter_resumo(
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(get_current_user),
+    usuario: Usuario = Depends(require_modulo("home")),
 ):
     """Retorna o resumo consolidado exibido no dashboard.
 

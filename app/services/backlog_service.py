@@ -10,6 +10,11 @@ from sqlalchemy.orm import Session
 from app.core.validators import validar_setor
 from app.model.backlog import ItemBacklog
 from app.schemas.backlog_schema import BacklogCreate
+from app.services.backlog_config_service import (
+    validar_etapa_item,
+    validar_sessao,
+    validar_tipo_item,
+)
 from app.services.common_service import montar_pagina, paginar
 
 # Máquina de estados simples: mapeia o status atual para os status permitidos.
@@ -48,6 +53,8 @@ def listar_itens(
     prioridade: str | None = None,
     setor_id: int | None = None,
     autor_id: int | None = None,
+    sessao_id: int | None = None,
+    sem_sessao: bool = False,
 ):
     """Lista itens de backlog com filtros combináveis e paginação.
 
@@ -56,11 +63,13 @@ def listar_itens(
         skip: Offset da paginação.
         limit: Máximo de itens retornados.
         busca: Texto parcial pesquisado em título e descrição.
-        status_item: Status exato do item.
+        status_item: Status/etapa exata do item.
         tipo: Tipo exato do item.
         prioridade: Prioridade exata do item.
         setor_id: ID do setor vinculado.
         autor_id: ID do autor do item.
+        sessao_id: Restringe à sessão kanban informada.
+        sem_sessao: Restringe aos itens sem sessão (aba "Geral").
 
     Returns:
         Um objeto ``Page`` com os itens e o total filtrado.
@@ -85,6 +94,10 @@ def listar_itens(
         query = query.filter(ItemBacklog.setor_id == setor_id)
     if autor_id is not None:
         query = query.filter(ItemBacklog.autor_id == autor_id)
+    if sessao_id is not None:
+        query = query.filter(ItemBacklog.sessao_id == sessao_id)
+    if sem_sessao:
+        query = query.filter(ItemBacklog.sessao_id.is_(None))
 
     # Itens mais recentes primeiro.
     query = query.order_by(ItemBacklog.data_criacao.desc())
@@ -108,6 +121,10 @@ def criar_item(db: Session, item: BacklogCreate, autor_id: int) -> ItemBacklog:
     """
     # Garante que o setor referenciado exista antes de criar o item.
     validar_setor(db, item.setor_id)
+    # Tipo, etapa e sessão precisam existir na configuração da empresa.
+    validar_tipo_item(db, item.tipo)
+    validar_etapa_item(db, item.status)
+    validar_sessao(db, item.sessao_id)
     db_item = ItemBacklog(
         titulo=item.titulo,
         descricao=item.descricao,
@@ -115,6 +132,8 @@ def criar_item(db: Session, item: BacklogCreate, autor_id: int) -> ItemBacklog:
         prioridade=item.prioridade,
         status=item.status,
         setor_id=item.setor_id,
+        sessao_id=item.sessao_id,
+        campos_extras=item.campos_extras,
         autor_id=autor_id,
     )
     db.add(db_item)
@@ -140,6 +159,13 @@ def atualizar_item(db: Session, db_item: ItemBacklog, dados: dict) -> ItemBacklo
     # Se o setor está sendo alterado, valida a existência do novo setor.
     if "setor_id" in dados:
         validar_setor(db, dados["setor_id"])
+    # Revalida valores configuráveis somente quando enviados.
+    if dados.get("tipo") is not None:
+        validar_tipo_item(db, dados["tipo"])
+    if dados.get("status") is not None:
+        validar_etapa_item(db, dados["status"])
+    if "sessao_id" in dados:
+        validar_sessao(db, dados["sessao_id"])
     # Aplica dinamicamente os campos recebidos.
     for campo, valor in dados.items():
         setattr(db_item, campo, valor)
@@ -164,12 +190,16 @@ def mudar_status(db: Session, db_item: ItemBacklog, novo_status: str) -> ItemBac
             estados (ou quando o status atual é desconhecido).
     """
     # Consulta o conjunto de status permitidos a partir do status atual.
-    # ``.get(..., set())`` evita KeyError para status inesperados.
-    if novo_status not in TRANSICOES_STATUS.get(db_item.status, set()):
+    # Etapas customizadas (fora do mapa legado) transitam livremente; as
+    # históricas seguem a máquina de estados original.
+    permitidos = TRANSICOES_STATUS.get(db_item.status)
+    if permitidos is not None and novo_status not in permitidos:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Transição de status inválida: {db_item.status} -> {novo_status}",
         )
+    # A etapa também precisa existir na configuração atual da empresa.
+    validar_etapa_item(db, novo_status)
     db_item.status = novo_status
     db.commit()
     db.refresh(db_item)
